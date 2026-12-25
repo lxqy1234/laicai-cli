@@ -106,12 +106,13 @@ func (s Signed) Verify(pin ed25519.PublicKey, platform string, now time.Time) (O
 		m.Repository != Repository || !m.Bootstrap.Valid() ||
 		!m.ExpiresAt.After(now) || m.Sequence <= 0 || m.Sequence > 2147483647 ||
 		!publicVersion(m.Version) || !version.Valid(m.SkillsVersion) ||
-		m.Protocol != version.Protocol || len(m.Commit) != 40 || strings.TrimSpace(m.Notes) == "" || len(m.Notes) > 4096 ||
+		m.Protocol != version.Protocol || strings.TrimSpace(m.Notes) == "" || len(m.Notes) > 4096 ||
 		strings.IndexFunc(m.Notes, unicode.IsControl) >= 0 || m.Blocked == nil ||
 		slices.Contains(m.Blocked, m.Version) || len(m.Artifacts) == 0 || len(m.Artifacts) > 3 {
 		return Offer{}, ErrInvalid
 	}
-	if _, err := hex.DecodeString(m.Commit); err != nil || strings.ToLower(m.Commit) != m.Commit {
+	// Use the complete Git object ID for either repository format.
+	if _, err := hex.DecodeString(m.Commit); err != nil || (len(m.Commit) != 40 && len(m.Commit) != 64) || strings.ToLower(m.Commit) != m.Commit {
 		return Offer{}, ErrInvalid
 	}
 	for _, v := range m.Blocked {

@@ -43,6 +43,11 @@ func TestSignedManifestPolicy(t *testing.T) {
 	if _, err = sign(base()).Verify(nil, "darwin-arm64", now); !errors.Is(err, ErrPin) {
 		t.Fatal(err)
 	}
+	sha256Repo := base()
+	sha256Repo.Commit = strings.Repeat("a", 64)
+	if _, err = verify(sign(sha256Repo)); err != nil {
+		t.Fatal(err)
+	}
 	raw := sign(base())
 	raw.Payload[0] ^= 1
 	if _, err = verify(raw); !errors.Is(err, ErrInvalid) {
@@ -50,6 +55,7 @@ func TestSignedManifestPolicy(t *testing.T) {
 	}
 	for name, alter := range map[string]func(*Manifest){
 		"other repository":  func(m *Manifest) { m.Repository = "someone/else" },
+		"short object id":   func(m *Manifest) { m.Commit = strings.Repeat("a", 48) },
 		"developer build":   func(m *Manifest) { m.Version = "2.0.0-dev.9" },
 		"missing bootstrap": func(m *Manifest) { m.Bootstrap = File{} },
 		"repeated target":   func(m *Manifest) { m.Artifacts = append(m.Artifacts, m.Artifacts[0]) },

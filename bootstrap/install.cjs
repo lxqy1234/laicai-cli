@@ -121,7 +121,7 @@ function verifiedManifest(raw, signature, publicPin, platform, now = Date.now())
   const m = JSON.parse(new TextDecoder('utf-8', {fatal: true}).decode(raw));
   if (m.schema !== 1 || m.repository !== repository || m.version !== version || m.protocol !== '1.4.0' ||
       !Number.isInteger(m.sequence) || m.sequence < 1 || m.sequence > 2147483647 || m.rollback !== false ||
-      !/^[a-f0-9]{40}$/.test(m.commit) || !Array.isArray(m.blockedVersions) || m.blockedVersions.includes(version) ||
+      !/^[a-f0-9]{40}(?:[a-f0-9]{24})?$/.test(m.commit) || !Array.isArray(m.blockedVersions) || m.blockedVersions.includes(version) ||
       !(Date.parse(m.expiresAt) > now) || !Array.isArray(m.artifacts) || !validFile(m.bootstrap) ||
       !m.artifacts.length || m.artifacts.length > 3 || new Set(m.artifacts.map(a => a.platform)).size !== m.artifacts.length ||
       m.artifacts.some(a => !Object.values(platforms).includes(a.platform) || !validFile(a.program))) throw invalid;

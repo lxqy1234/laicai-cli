@@ -51,11 +51,13 @@ test('the exact bytes, pinned public key, release, expiry, platform and program 
   const base = example();
   const [raw,sig] = signed(base);
   assert.deepEqual(verifiedManifest(raw,sig,pin,'darwin-arm64').program,program);
+  const longID = signed({...base, commit:'a'.repeat(64)});
+  assert.deepEqual(verifiedManifest(...longID,pin,'darwin-arm64').program,program);
   assert.throws(()=>verifiedManifest(raw.subarray(0,-1),sig,pin,'darwin-arm64'));
   assert.throws(()=>verifiedManifest(raw,sig,'A'.repeat(43),'darwin-arm64'));
   assert.throws(()=>verifiedManifest(raw,sig,pin,'windows-amd64'),/该版本尚未开放/);
   for (const patch of [
-    {sequence:0}, {repository:'other/repo'}, {commit:'not a commit'}, {protocol:'1.0.0'}, {rollback:true},
+    {sequence:0}, {repository:'other/repo'}, {commit:'not a commit'}, {commit:'a'.repeat(48)}, {protocol:'1.0.0'}, {rollback:true},
     {version:'2.9.0'}, {expiresAt:'2000-01-01T00:00:00Z'}, {blockedVersions:[version]}, {artifacts:[]},
     {artifacts:base.artifacts.concat(base.artifacts)}, {bootstrap:{...program,size:0}},
     {artifacts:[{platform:'darwin-arm64',program:{...program,size:1e9}}]},
