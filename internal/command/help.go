@@ -70,12 +70,12 @@ laicai-cli auth logout [--local]     撤销后退出；--local 只清本机，�
 laicai-cli skills list [--agent workbuddy|codex]
 laicai-cli skills install --agent workbuddy [--migrate] [--dry-run | --yes]
 laicai-cli skills repair [--dry-run | --yes]
-安装包默认只安装程序。--agent 可选一个或两个客户端；试点只接入共享诊断和经营概览。
+原生 install 默认只安装程序。--agent 可选一个或两个客户端；目前接入共享诊断和经营概览。
 --dry-run 预览位置及旧版；--migrate 同意将核对无改动的旧版移出扫描目录并备份。
 安装或修复须确认，--yes 表示已确认。不会接管自建目录、导入旧凭据或修改全局 PATH。`
 	case "update":
 		return `laicai-cli update [--check | --yes] [--format json|table]
---check 只核对已签名版本，不申请下载链接。update 经确认后同步程序与已选 Skills。
+--check 只获取版本清单和签名，不下载程序。update 经确认后同步程序与已选 Skills。
 --yes 表示已确认；撤回旧版也须明确确认。从 GitHub Releases 获取公开版本，不需登录或经营 BI 凭据。`
 	case "schema", "schema realtime":
 		return "laicai-cli schema [realtime] [--demo | --dry-run] [--format json|table]\n--demo 查看虚构角色、门店及字段。--dry-run 只预览目录请求，不代表本人权限。"

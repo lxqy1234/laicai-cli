@@ -46,6 +46,28 @@ func decode[T any](t *testing.T, raw string) T {
 	return value
 }
 
+func TestAgentInstallRequiresConfirmationWithoutMixingTextAndJSON(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("LOCALAPPDATA", filepath.Join(home, "AppData", "Local"))
+	t.Setenv("CODEX_HOME", filepath.Join(home, ".codex"))
+	var out, errs bytes.Buffer
+	if code := Run([]string{"install", "--agent", "workbuddy"}, &out, &errs); code != 1 || out.Len() != 0 {
+		t.Fatal(code, out.String(), errs.String())
+	}
+	var response struct {
+		Error struct{ Code, Message string }
+	}
+	if json.Unmarshal(errs.Bytes(), &response) != nil || response.Error.Code != "CONFIRMATION_REQUIRED" ||
+		!strings.Contains(response.Error.Message, "--yes") {
+		t.Fatal(errs.String())
+	}
+	if _, err := os.Stat(filepath.Join(home, ".laicai")); !os.IsNotExist(err) {
+		t.Fatal("changed an unconfirmed installation")
+	}
+}
+
 func TestHelpIsOffline(t *testing.T) {
 	for _, cmd := range []string{"", "doctor", "auth", "auth status", "auth login", "auth logout", "whoami", "operations", "operations +overview", "query", "query realtime", "schema", "schema realtime", "skills", "skills list", "install", "update", "skills install", "skills repair"} {
 		t.Run(cmd, func(t *testing.T) {

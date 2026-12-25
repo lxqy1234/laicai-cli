@@ -39,7 +39,7 @@ func display(out io.Writer, format string, v any) int {
 		} else {
 			fmt.Fprintln(&b, "版本验签公钥  未绑定，此构建不能在线更新")
 		}
-		fmt.Fprintf(&b, "BI 协议  %s    Skill  %s（%d 个，试点接入 2 个）\n", data.ProtocolVersion, data.SkillsVersion, data.SkillCount)
+		fmt.Fprintf(&b, "BI 协议  %s    Skill  %s（内置 %d 个，开放 2 个）\n", data.ProtocolVersion, data.SkillsVersion, data.SkillCount)
 		status := map[string]string{"current": "指向当前程序", "different_binary": "指向其他版本", "not_on_path": "未找到命令，可直接使用程序路径", "unknown": "无法确认"}
 		fmt.Fprintln(&b, "PATH    ", status[data.PathStatus])
 		showTargets(&b, data.Targets)
@@ -63,7 +63,7 @@ func display(out io.Writer, format string, v any) int {
 		for _, s := range data.Skills {
 			stage := "仅口径"
 			if skills.Pilot(s.Name) {
-				stage = "试点"
+				stage = "已开放"
 			}
 			fmt.Fprintf(&b, "  %-19s  %s · %s\n", s.Name, stage, s.Description)
 		}

@@ -55,7 +55,7 @@ type Plan struct {
 
 var (
 	ErrMigration = errors.New("检测到旧版 Skill。确认备份并移出扫描目录后，请加 --migrate 再执行安装；不会导入旧凭据")
-	ErrConfirm   = errors.New("未确认安装或更新，没有切换版本")
+	ErrConfirm   = errors.New("未确认安装或更新，没有切换版本。请在交互终端确认，或核对预览并获准后加 --yes")
 )
 
 func samePath(a, b string) bool {

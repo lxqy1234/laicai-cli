@@ -25,7 +25,7 @@ func showPlan(out io.Writer, p install.Plan) {
 	}
 	heading := map[string]string{"preview": "安装预览", "installed": "安装完成", "current": "已是当前版本", "available": "可用更新"}[p.Status]
 	if p.Rollback && p.Status != "installed" {
-		heading = "试点版已撤回，确认后回退"
+		heading = "当前版本已撤回，确认后回退"
 	}
 	fmt.Fprintf(out, "%s  来菜 CLI %s · Skill %s\n", heading, p.Version, p.SkillsVersion)
 	if p.Previous != "" && p.Previous != p.Version {
@@ -101,11 +101,21 @@ func setup(ctx context.Context, source install.Source, o options, out, errOut io
 		if o.yes {
 			return true
 		}
-		showPlan(errOut, p)
-		fmt.Fprint(errOut, "确认执行？[y/N] ")
-		if info, err := os.Stdin.Stat(); err != nil || info.Mode()&os.ModeCharDevice == 0 {
+		// Keep stderr a single JSON error for agents and redirected commands.
+		// /dev/null is also a character device, but cannot accept consent.
+		terminal, ok := errOut.(*os.File)
+		if !ok {
 			return false
 		}
+		input, e1 := os.Stdin.Stat()
+		output, e2 := terminal.Stat()
+		null, e3 := os.Stat(os.DevNull)
+		if e1 != nil || e2 != nil || input.Mode()&os.ModeCharDevice == 0 || output.Mode()&os.ModeCharDevice == 0 ||
+			e3 == nil && (os.SameFile(input, null) || os.SameFile(output, null)) {
+			return false
+		}
+		showPlan(errOut, p)
+		fmt.Fprint(errOut, "确认执行？[y/N] ")
 		line, _ := bufio.NewReader(os.Stdin).ReadString('\n')
 		answer := strings.ToLower(strings.TrimSpace(line))
 		return answer == "y" || answer == "yes"
