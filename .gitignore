@@ -1,0 +1,15 @@
+/bin/
+/dist/
+/laicai-cli
+/laicai-cli.exe
+*.test
+*.test.exe
+/coverage.out
+node_modules/
+*.tgz
+.env*
+*.pem
+*.key
+*.p12
+*.log
+.DS_Store

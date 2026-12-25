@@ -1,0 +1,288 @@
+{
+  "schema": {
+    "ok": true,
+    "schemaVersion": "1.0",
+    "label": "来菜 CLI 离线样例",
+    "roleCode": "demo",
+    "roleName": "示例区域",
+    "datasets": [
+      {
+        "dataset": "realtime",
+        "title": "实时经营",
+        "dictionary": {
+          "days": "有日报的店日数。",
+          "dr": "期间应收（元，日报求和）。",
+          "da": "期间实收（元，日报求和）。",
+          "cr": "累计应收（元，窗口内单店最大值）。",
+          "ca": "累计实收（元，窗口内单店最大值）。",
+          "mt": "月目标（元，窗口内单店最大值）。",
+          "attain": "累计实收 / 月目标 × 100（%）。",
+          "discount": "累计实收 / 累计应收 × 100（%）。",
+          "to": "期间外卖单数。",
+          "ta": "期间外卖实收（元）。",
+          "ct": "累计外卖实收（元，窗口内最大值）。",
+          "cd": "累计堂食实收（元，窗口内最大值）。",
+          "tb": "期间开台数。",
+          "at": "桌均（元），按各日开台数加权；无开台则取日报均值。",
+          "fs": "日均前厅人数。",
+          "ks": "日均后厨人数。",
+          "ts": "日均总人数。",
+          "staffDays": "总人日。",
+          "frontDays": "前厅人日。",
+          "kitchenDays": "后厨人日。",
+          "efficiency": "期间实收 / 总人日（元/人日）。",
+          "frontEff": "期间实收 / 前厅人日。",
+          "kitchenEff": "期间实收 / 后厨人日。",
+          "refund": "期间退菜金额（元）。",
+          "gift": "期间赠菜金额（元）。",
+          "discountAmt": "期间优惠金额（元）。",
+          "refundRate": "退菜金额 / 期间实收 × 100（%）。",
+          "giftRate": "赠菜金额 / 期间实收 × 100（%）。",
+          "discountRate": "优惠金额 / 期间实收 × 100（%）。",
+          "summary": "实时表尾：金额和累计值按店求和，比例、人数、桌均、开台数及人效取有效门店均值。"
+        },
+        "allowedParams": [
+          "storeIds",
+          "month",
+          "start",
+          "end",
+          "period"
+        ]
+      }
+    ],
+    "scope": {
+      "allowedStoreIds": [
+        "00000000-0000-4000-8000-000000000001",
+        "00000000-0000-4000-8000-000000000002"
+      ],
+      "storeCount": 2,
+      "isHeadquarters": false,
+      "scopeSummary": "已授权门店（2 家）"
+    }
+  },
+  "cases": [
+    {
+      "filters": {
+        "month": "2026-11",
+        "storeIds": [
+          "00000000-0000-4000-8000-000000000001",
+          "00000000-0000-4000-8000-000000000002"
+        ]
+      },
+      "summary": {
+        "storeCount": 2,
+        "dr": 270000,
+        "da": 252000,
+        "cr": 270000,
+        "ca": 252000,
+        "mt": 160000,
+        "attain": 90,
+        "efficiency": 540,
+        "discount": 93,
+        "to": 840,
+        "ta": 42000,
+        "ct": 42000,
+        "cd": 210000,
+        "tb": 675,
+        "at": 155,
+        "fs": 4,
+        "ks": 4,
+        "ts": 8
+      },
+      "rows": [
+        {
+          "store": "示例甲店",
+          "region": "示例区",
+          "days": 30,
+          "dr": 150000,
+          "da": 144000,
+          "cr": 150000,
+          "ca": 144000,
+          "mt": 160000,
+          "attain": 90,
+          "discount": 96,
+          "to": 480,
+          "ta": 24000,
+          "ct": 24000,
+          "cd": 120000,
+          "tb": 750,
+          "at": 160,
+          "fs": 5,
+          "ks": 5,
+          "ts": 10,
+          "staffDays": 300,
+          "frontDays": 150,
+          "kitchenDays": 150,
+          "efficiency": 480,
+          "frontEff": 960,
+          "kitchenEff": 960,
+          "refund": 0,
+          "gift": 720,
+          "discountAmt": 6000,
+          "refundRate": 0,
+          "giftRate": 0.5,
+          "discountRate": 4.166666666666666
+        },
+        {
+          "store": "示例乙店",
+          "region": "示例区",
+          "days": 30,
+          "dr": 120000,
+          "da": 108000,
+          "cr": 120000,
+          "ca": 108000,
+          "mt": 0,
+          "attain": null,
+          "discount": 90,
+          "to": 360,
+          "ta": 18000,
+          "ct": 18000,
+          "cd": 90000,
+          "tb": 600,
+          "at": 150,
+          "fs": 3,
+          "ks": 3,
+          "ts": 6,
+          "staffDays": 180,
+          "frontDays": 90,
+          "kitchenDays": 90,
+          "efficiency": 600,
+          "frontEff": 1200,
+          "kitchenEff": 1200,
+          "refund": 0,
+          "gift": 540,
+          "discountAmt": 12000,
+          "refundRate": 0,
+          "giftRate": 0.5,
+          "discountRate": 11.11111111111111
+        }
+      ]
+    },
+    {
+      "filters": {
+        "month": "2026-11",
+        "storeIds": [
+          "00000000-0000-4000-8000-000000000001"
+        ]
+      },
+      "summary": {
+        "storeCount": 1,
+        "dr": 150000,
+        "da": 144000,
+        "cr": 150000,
+        "ca": 144000,
+        "mt": 160000,
+        "attain": 90,
+        "efficiency": 480,
+        "discount": 96,
+        "to": 480,
+        "ta": 24000,
+        "ct": 24000,
+        "cd": 120000,
+        "tb": 750,
+        "at": 160,
+        "fs": 5,
+        "ks": 5,
+        "ts": 10
+      },
+      "rows": [
+        {
+          "store": "示例甲店",
+          "region": "示例区",
+          "days": 30,
+          "dr": 150000,
+          "da": 144000,
+          "cr": 150000,
+          "ca": 144000,
+          "mt": 160000,
+          "attain": 90,
+          "discount": 96,
+          "to": 480,
+          "ta": 24000,
+          "ct": 24000,
+          "cd": 120000,
+          "tb": 750,
+          "at": 160,
+          "fs": 5,
+          "ks": 5,
+          "ts": 10,
+          "staffDays": 300,
+          "frontDays": 150,
+          "kitchenDays": 150,
+          "efficiency": 480,
+          "frontEff": 960,
+          "kitchenEff": 960,
+          "refund": 0,
+          "gift": 720,
+          "discountAmt": 6000,
+          "refundRate": 0,
+          "giftRate": 0.5,
+          "discountRate": 4.166666666666666
+        }
+      ]
+    },
+    {
+      "filters": {
+        "month": "2026-11",
+        "storeIds": [
+          "00000000-0000-4000-8000-000000000002"
+        ]
+      },
+      "summary": {
+        "storeCount": 1,
+        "dr": 120000,
+        "da": 108000,
+        "cr": 120000,
+        "ca": 108000,
+        "mt": 0,
+        "attain": null,
+        "efficiency": 600,
+        "discount": 90,
+        "to": 360,
+        "ta": 18000,
+        "ct": 18000,
+        "cd": 90000,
+        "tb": 600,
+        "at": 150,
+        "fs": 3,
+        "ks": 3,
+        "ts": 6
+      },
+      "rows": [
+        {
+          "store": "示例乙店",
+          "region": "示例区",
+          "days": 30,
+          "dr": 120000,
+          "da": 108000,
+          "cr": 120000,
+          "ca": 108000,
+          "mt": 0,
+          "attain": null,
+          "discount": 90,
+          "to": 360,
+          "ta": 18000,
+          "ct": 18000,
+          "cd": 90000,
+          "tb": 600,
+          "at": 150,
+          "fs": 3,
+          "ks": 3,
+          "ts": 6,
+          "staffDays": 180,
+          "frontDays": 90,
+          "kitchenDays": 90,
+          "efficiency": 600,
+          "frontEff": 1200,
+          "kitchenEff": 1200,
+          "refund": 0,
+          "gift": 540,
+          "discountAmt": 12000,
+          "refundRate": 0,
+          "giftRate": 0.5,
+          "discountRate": 11.11111111111111
+        }
+      ]
+    }
+  ]
+}

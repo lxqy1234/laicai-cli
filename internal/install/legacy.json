@@ -1,0 +1,38 @@
+{
+  "1.3.2": {
+    "4": {
+      "SKILL.md": "bb309a10a35cd03a2d7744b0e40303e10f6d97c276696d297b59b508cbeb4b25",
+      "references/datasets.md": "0100d2ac906408704ed8c404b73744b43efc23a2ee2c0ac2827af52dc3536576",
+      "scripts/laicai-bi.sh": "0a666dbe19719d389e4843b6c92f0365b893fe3c4dc84da8f0b6eca91c79ccb0",
+      "scripts/laicai-bi.ps1": "edd4d39a78f67ecfed6d70ced198713ada39f1006ffc9ff490c15bd6ef63e051"
+    },
+    "8": {
+      "SKILL.md": "bb309a10a35cd03a2d7744b0e40303e10f6d97c276696d297b59b508cbeb4b25",
+      "references/datasets.md": "0100d2ac906408704ed8c404b73744b43efc23a2ee2c0ac2827af52dc3536576",
+      "scripts/laicai-bi.sh": "0a666dbe19719d389e4843b6c92f0365b893fe3c4dc84da8f0b6eca91c79ccb0",
+      "scripts/laicai-bi.ps1": "edd4d39a78f67ecfed6d70ced198713ada39f1006ffc9ff490c15bd6ef63e051",
+      "agents/openai.yaml": "2ab2ed2232daec3299e4125fb700c97b38926579865bddf5e908aba70e522db1",
+      "icon.png": "3db63505ff9fb0ad5a559ceaf798b967dbe10e78e54d44943a568e19412335fe",
+      "_icon.png": "3db63505ff9fb0ad5a559ceaf798b967dbe10e78e54d44943a568e19412335fe",
+      "assets/icon.png": "3db63505ff9fb0ad5a559ceaf798b967dbe10e78e54d44943a568e19412335fe"
+    }
+  },
+  "1.4.0": {
+    "4": {
+      "SKILL.md": "a698d91eaac5527fa513c2d0cc8b97fabf9aa57e1be6c3bec5d683d592350019",
+      "references/datasets.md": "b243da4f0bef860b16c0a48de9706ec5f6c45b33e03bd6de74c762c03b2178ba",
+      "scripts/laicai-bi.sh": "7cc20b8aeaa7527802c377b3e191a5d926439c757faa246212d6d2ee706e098c",
+      "scripts/laicai-bi.ps1": "7b3f0b1691132208f320c9833a3137396c0fe874b44df8d2b38a7f72c2071f16"
+    },
+    "8": {
+      "SKILL.md": "a698d91eaac5527fa513c2d0cc8b97fabf9aa57e1be6c3bec5d683d592350019",
+      "references/datasets.md": "b243da4f0bef860b16c0a48de9706ec5f6c45b33e03bd6de74c762c03b2178ba",
+      "scripts/laicai-bi.sh": "7cc20b8aeaa7527802c377b3e191a5d926439c757faa246212d6d2ee706e098c",
+      "scripts/laicai-bi.ps1": "7b3f0b1691132208f320c9833a3137396c0fe874b44df8d2b38a7f72c2071f16",
+      "agents/openai.yaml": "2ab2ed2232daec3299e4125fb700c97b38926579865bddf5e908aba70e522db1",
+      "icon.png": "3db63505ff9fb0ad5a559ceaf798b967dbe10e78e54d44943a568e19412335fe",
+      "_icon.png": "3db63505ff9fb0ad5a559ceaf798b967dbe10e78e54d44943a568e19412335fe",
+      "assets/icon.png": "3db63505ff9fb0ad5a559ceaf798b967dbe10e78e54d44943a568e19412335fe"
+    }
+  }
+}

@@ -1,0 +1,20 @@
+{
+  "name": "laicai-install",
+  "version": "2.0.0-rc.1",
+  "description": "来菜 CLI 的 GitHub Release 安装入口",
+  "private": true,
+  "bin": {
+    "laicai-install": "install.cjs"
+  },
+  "files": [
+    "install.cjs",
+    "release.pub"
+  ],
+  "engines": {
+    "node": ">=18.17"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/lxqy1234/laicai-cli.git"
+  }
+}
