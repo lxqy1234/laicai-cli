@@ -125,7 +125,7 @@ func TestSchemaAndTableOutputs(t *testing.T) {
 		"schema --demo":                 {"虚构", "示例区域", "realtime", "storeIds", data.Scope.AllowedStoreIDs[0]},
 		"schema --dry-run":              {"未发送", "GET /openapi/ai-share/schema"},
 		"operations +overview --demo":   {"离线样例", "范围汇总", "252000", "—", "540"},
-		"query realtime --dry-run":      {"GET /openapi/ai-share/query?dataset=realtime", "1.4.0"},
+		"query realtime --dry-run":      {"GET /openapi/ai-share/query?dataset=realtime", "1.4.0", "X-BI-CLI-Desktop-Version: " + version.CLI},
 		"skills list --agent workbuddy": {"laicai-shared", "workbuddy", "未执行安装"},
 		"doctor":                        {"PATH", "协议", "离线"},
 		"auth status":                   {"未连接", "未配置"},
@@ -138,6 +138,27 @@ func TestSchemaAndTableOutputs(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestOverviewExplainsStoreAveragesWithoutReplacingBISummary(t *testing.T) {
+	q := decode[queryOutput](t, runOK(t, "operations", "+overview", "--demo"))
+	if !strings.Contains(q.SummaryBasis["attain"], "不参与平均") ||
+		!strings.Contains(q.SummaryBasis["efficiency"], "门店等权") ||
+		!strings.Contains(q.SummaryBasis["tb"], "不是开台总数") {
+		t.Fatal(q.SummaryBasis)
+	}
+	var summary struct{ Da, Attain, Efficiency, Tb, At float64 }
+	if err := json.Unmarshal(q.Summary, &summary); err != nil || summary.Da != 252000 ||
+		summary.Attain != 90 || summary.Efficiency != 540 || summary.Tb != 675 || summary.At != 155 {
+		t.Fatal("wrong overview aggregate", err, summary)
+	}
+	// A live custom value must remain exactly as supplied by BI.
+	original := json.RawMessage(`{"efficiency":418.0000321,"attain":null}`)
+	q.Result.Summary = original
+	live := overviewOutput(provenance{Mode: "live"}, q.Result)
+	if !bytes.Equal(live.Summary, original) || live.SummaryBasis["efficiency"] != q.SummaryBasis["efficiency"] {
+		t.Fatal("presentation changed BI data or applied a different demo rule")
 	}
 }
 
@@ -169,6 +190,9 @@ func TestOverviewReportingCoverage(t *testing.T) {
 				var b bytes.Buffer
 				if display(&b, format, q) != 0 || !strings.Contains(b.String(), tt.want) || strings.Contains(b.String(), tt.avoid) {
 					t.Fatalf("%s: %s", format, b.String())
+				}
+				if format == "table" && tt.truncated && strings.Contains(b.String(), "范围汇总") {
+					t.Fatal("a truncated table cannot claim complete totals")
 				}
 				if format == "table" && tt.rows == 1 {
 					for _, field := range []string{"查询 2 家门店，返回 1 家", "日报天数", "7  测试长名称门店", "0.00", "—"} {

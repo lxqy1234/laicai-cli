@@ -64,6 +64,7 @@ type schemaOutput struct {
 
 type queryOutput struct {
 	provenance
+	SummaryBasis map[string]string `json:"summaryBasis"`
 	bi.Result
 }
 
@@ -230,7 +231,15 @@ func overviewOutput(info provenance, result bi.Result) queryOutput {
 	case result.RowCount < len(result.Filters.StoreIDs):
 		info.Notice += fmt.Sprintf("。%d 家门店没有日报，未纳入汇总，不代表营收为零。", len(result.Filters.StoreIDs)-result.RowCount)
 	}
-	return queryOutput{info, result}
+	// Single-store formulas from the dictionary do not describe the scope
+	// aggregate. Explain it next to the answer, without recalculating BI values.
+	return queryOutput{provenance: info, Result: result, SummaryBasis: map[string]string{
+		"da":         "期间实收按门店求和（元）。",
+		"attain":     "各店有效达成率的算术平均（%），不是合计实收除以合计目标。目标无效的门店为 null，不参与平均，不能判为未达标。",
+		"efficiency": "各店有效人效的算术平均（元/人日），门店等权，不是总实收除以总人日。",
+		"at":         "各店有效桌均的算术平均（元）。按每日开台数加权只用于计算单店桌均。",
+		"tb":         "各店开台数的平均值，不是开台总数。",
+	}}
 }
 
 func fail(w io.Writer, exit int, code, message string) int {

@@ -73,6 +73,7 @@ func display(out io.Writer, format string, v any) int {
 		fmt.Fprintln(&b, data.Request.Method, data.Request.URI())
 		fmt.Fprintln(&b, "X-BI-CLI-Client:", data.Request.Headers["X-BI-CLI-Client"])
 		fmt.Fprintln(&b, "X-BI-CLI-Version:", data.Request.Headers["X-BI-CLI-Version"])
+		fmt.Fprintln(&b, "X-BI-CLI-Desktop-Version:", data.Request.Headers["X-BI-CLI-Desktop-Version"])
 	case schemaOutput:
 		fmt.Fprintln(&b, data.Notice)
 		fmt.Fprintf(&b, "%s · %s\n", data.RoleName, data.Scope.Summary)
@@ -149,10 +150,13 @@ func showOverview(w io.Writer, r bi.Result) error {
 			return err
 		}
 	}
+	if r.Truncated {
+		return nil
+	}
 	if err := printRow(r.Summary, "范围汇总"); err != nil {
 		return err
 	}
-	fmt.Fprintln(w, "— 表示无有效值。汇总达成率、人效取有效门店均值。")
+	fmt.Fprintln(w, "— 表示无有效值，不按零处理。范围实收求和；达成率和人效分别取有效门店的算术平均，不用合计数相除。")
 	return nil
 }
 
