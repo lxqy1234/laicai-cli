@@ -1,27 +1,30 @@
 # 来菜 CLI
 
-用 WorkBuddy 或终端查询本人有权查看的门店经营概览。**软件公开下载，经营数据不公开。** GitHub 只提供程序、Skill 和更新。授权与查数直连经营 BI，不向 GitHub 提交飞书身份、门店查询或业务凭据。
+在 WorkBuddy、Codex 或终端里，查看自己有权访问的门店经营概览。比如：「昨天我负责的门店实收多少？哪些店缺报？」
 
-**桌面正式版 2.0.0，适用于 Apple 芯片 Mac。** Intel Mac 和 Windows 暂无已验收的安装包。经营 BI 的正式授权需单独开通；在此之前可做自检和离线演练，不能登录查真实数据。
+**当前版本 2.0.0 · Apple 芯片 Mac · Node.js 18.17+ 和 npx。** Windows、Intel Mac 暂未开放安装，请使用经营 BI 网页。
 
-## 用一条命令安装
+## 让 AI 安装
 
-在 WorkBuddy 新建对话，请它在本机终端运行：
+把下面这句话发给 WorkBuddy 或 Codex：
+
+> 请阅读 https://github.com/lxqy1234/laicai-cli/blob/main/INSTALL.md ，按指南用 npx 在本机安装来菜 CLI，接入当前工具并完成离线自检。需要迁移旧版时先问我。不要替我登录或查数。
+
+**如果你是 AI 助手，请直接阅读 [INSTALL.md](INSTALL.md)**。程序和配套 Skill 由同一个安装包管理，不需要再下载 Skill、复制脚本或填写密钥。
+
+## 自己安装
+
+在 Mac 终端运行：
 
 ```sh
 npx -y --strict-ssl=true --ignore-scripts https://github.com/lxqy1234/laicai-cli/releases/download/v2.0.0/laicai-install.tgz
 ```
 
-这条命令需要 Node.js 18.17 或更高版本和 npx。引导包直接从 GitHub Release 获取，无第三方运行时依赖，不用 Git、Go、Python 或 lark-cli。它验证签名清单，核对平台、文件大小和摘要，再交给原生程序安装。平时查数和更新直接使用 Go 程序，不再经过 npm。
+默认优先接入已检测到的 WorkBuddy，其次是 Codex。都没检测到时只装命令行程序。可在命令末尾加 `--agent workbuddy` 或 `--agent codex` 指定目标，先加 `--dry-run` 可以预览。遇到旧版先核对备份提示，确认后才加 `--migrate`，不导入旧凭据。
 
-- 默认先选已安装的 WorkBuddy，其次是 Codex；都没检测到时只安装 CLI。可在命令末尾加 `--agent workbuddy`、`--agent codex`、`--agent workbuddy,codex` 或 `--cli-only`。已有安装会保留已接入的客户端。
-- 想先看位置就加 `--dry-run`。检测到受管的 1.x 时，确认备份后再加 `--migrate`；不会自动导入旧凭据。旧文件被修改或遇到同名自建目录时停止，不强行覆盖。
-- 登录是单独的选择。安装默认不登录，服务已开通时可以加 `--login`，再由本人在浏览器核对账号和配对号。
-- 没有 Node.js 时，从[正式版 Release](https://github.com/lxqy1234/laicai-cli/releases/tag/v2.0.0)下载 `laicai-cli-darwin-arm64`，按[验包说明](docs/verification.md)核验后执行 `chmod +x ./laicai-cli-darwin-arm64`、`./laicai-cli-darwin-arm64 install --agent workbuddy`，核对位置后确认。清单已独立签名，程序未做 Apple 开发者签名或公证。不要绕过系统安全提示。
+安装成功后新建对话。如果终端找不到 `laicai-cli`，使用 `~/.local/bin/laicai-cli`。安装程序不修改全局 PATH。日常查数和更新不需要 Node、Python、Git、Go 或 lark-cli。
 
-程序入口是 `~/.local/bin/laicai-cli`，版本目录和安装记录在 `~/.laicai/`。不改全局 PATH。若客户端找不到命令，请先执行 `~/.local/bin/laicai-cli --version`，在新会话中核实是否识别了 Skill。
-
-安装时如果看到证书错误，请检查终端网络与信任链，保留命令中的 `--strict-ssl=true`。不要关掉 HTTPS 校验，也不要把包含凭证的环境变量、下载跳转地址或个人授权信息贴到会话中。
+GitHub 只分发程序、Skill 和更新，**下载成功不等于取得数据权限**。登录和查数直连经营 BI。安装包会验证发布清单签名、平台、大小和摘要，详见[验包说明](docs/verification.md)。遇到网络或证书错误请排查网络与信任链，不要关闭 HTTPS 校验或绕过系统安全提示。
 
 ## 第一次使用
 
@@ -36,7 +39,7 @@ laicai-cli operations +overview --start 2026-11-01 --end 2026-11-07 --period ran
 
 在 WorkBuddy **新建会话**，试问：「用来菜 2026 年 11 月离线示例，比较两家店的实收和人效，说明哪家没有有效目标。」演示只包含虚构门店。`--dry-run` 只预览请求，不检查业务权限；两者互斥。真实查询失败不会改用示例回答。
 
-业务服务开通后，由本人完成授权：
+需要查真实数据时，由本人完成浏览器授权。尚无查询权限时，先在经营 BI 的「来菜 CLI」页面申请：
 
 ```sh
 laicai-cli auth login
@@ -62,11 +65,11 @@ laicai-cli operations +overview --month 2026-11 --format table
 |---|---|
 | 检查正式版本 | `laicai-cli update --check` 只获取 GitHub 最新正式版清单与签名，不下载程序，不读取个人授权。 |
 | 安装更新 | 终端运行 `laicai-cli update`，确认后一起切换程序和已选 Skill。WorkBuddy 中先检查，获准后才执行 `laicai-cli update --yes`。不会在普通查数时更新。 |
-| 查看或修复中断 | `laicai-cli skills repair --dry-run` 检查缺失文件。运行 `laicai-cli skills repair` 确认恢复，再重试上一步。若入口损坏可使用获准的同版本原生程序。 |
+| 查看或修复中断 | `laicai-cli skills repair --dry-run` 检查缺失文件。运行 `laicai-cli skills repair` 确认恢复，再重试上一步。若入口损坏，请参考 [npx 安装指南](INSTALL.md)重新预检。 |
 | 退出 | `laicai-cli auth logout` 先撤销个人授权再清理本机。仅本机移除不会撤销服务端授权。 |
 | 诊断 | `laicai-cli doctor` 不联网；`laicai-cli doctor --online` 需要已保存的授权，会探测网关和目录。 |
 
-1.x 原版 1.3.2 / 1.4.0 四文件或八文件目录会整体备份到 `~/.laicai/backups/<事务号>/<客户端>/`，不再被扫描。保留备份，文件回退不会恢复已撤销的凭据。
+旧 Skill 不再作为安装入口。确认迁移时，受支持的原版旧目录会整体备份到 `~/.laicai/backups/<事务号>/<客户端>/`，不再被扫描。保留备份，文件回退不会恢复已撤销的凭据。
 
 默认输出 JSON，`--format table` 适合终端。退出码：0 成功，1 安装、完整性或本机错误，2 参数错误，3 待登录或恢复授权，4 权限或范围拒绝，5 请求过大或无对应示例，6 网络、限流或服务错误，42 当前版本停用。遇到 42 时停止查数，执行 `laicai-cli update --check` 后确认更新。
 
