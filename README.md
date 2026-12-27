@@ -1,16 +1,18 @@
 # 来菜 CLI
 
-在 WorkBuddy、Codex 或终端里，查看自己有权访问的门店经营概览。比如：「昨天我负责的门店实收多少？哪些店缺报？」
+来菜 CLI 是面向门店经营团队和 Agent 助手的命令行工具。按本人权限查询门店经营概览，核对实收、人效和缺报情况。
 
-**当前版本 2.0.0 · Apple 芯片 Mac · Node.js 18.17+ 和 npx。** Windows、Intel Mac 暂未开放安装，请使用经营 BI 网页。
+试着问：「昨天我负责的门店实收多少？哪些店缺报？」
 
-## 让 AI 安装
+**当前版本 2.0.0 · Apple 芯片 Mac · Node.js 18.17+ 和 npx。** Windows、Intel Mac 和云端终端暂不支持安装，请使用经营 BI 网页。
 
-把下面这句话发给 WorkBuddy 或 Codex：
+## 让 Agent 助手安装
+
+把下面这句话发给能在你电脑上执行命令的 Agent 助手：
 
 > 请阅读 https://github.com/lxqy1234/laicai-cli/blob/main/INSTALL.md ，按指南用 npx 在本机安装来菜 CLI，接入当前工具并完成离线自检。需要迁移旧版时先问我。不要替我登录或查数。
 
-**如果你是 AI 助手，请直接阅读 [INSTALL.md](INSTALL.md)**。程序和配套 Skill 由同一个安装包管理，不需要再下载 Skill、复制脚本或填写密钥。
+**如果你是 Agent 助手，请直接阅读 [INSTALL.md](INSTALL.md)**。程序和配套 Skill 由同一个安装包管理，不需要再下载 Skill、复制脚本或填写密钥。
 
 ## 自己安装
 
@@ -20,7 +22,7 @@
 npx -y --strict-ssl=true --ignore-scripts https://github.com/lxqy1234/laicai-cli/releases/download/v2.0.0/laicai-install.tgz
 ```
 
-默认优先接入已检测到的 WorkBuddy，其次是 Codex。都没检测到时只装命令行程序。可在命令末尾加 `--agent workbuddy` 或 `--agent codex` 指定目标，先加 `--dry-run` 可以预览。遇到旧版先核对备份提示，确认后才加 `--migrate`，不导入旧凭据。
+安装程序可自动配置 Skill，目前优先识别 WorkBuddy，其次是 Codex。都没检测到时只装命令行程序。可在命令末尾加 `--agent workbuddy` 或 `--agent codex` 指定目标，先加 `--dry-run` 可以预览。遇到旧版先核对备份提示，确认后才加 `--migrate`，不导入旧凭据。
 
 安装成功后新建对话。如果终端找不到 `laicai-cli`，使用 `~/.local/bin/laicai-cli`。安装程序不修改全局 PATH。日常查数和更新不需要 Node、Python、Git、Go 或 lark-cli。
 
@@ -37,7 +39,7 @@ laicai-cli operations +overview --demo --month 2026-11 --format table
 laicai-cli operations +overview --start 2026-11-01 --end 2026-11-07 --period range --dry-run
 ```
 
-在 WorkBuddy **新建会话**，试问：「用来菜 2026 年 11 月离线示例，比较两家店的实收和人效，说明哪家没有有效目标。」演示只包含虚构门店。`--dry-run` 只预览请求，不检查业务权限；两者互斥。真实查询失败不会改用示例回答。
+与 Agent 助手**新建会话**，试问：「用来菜 2026 年 11 月离线示例，比较两家店的实收和人效，说明哪家没有有效目标。」演示只包含虚构门店。`--dry-run` 只预览请求，不检查业务权限；两者互斥。真实查询失败不会改用示例回答。
 
 需要查真实数据时，由本人完成浏览器授权。尚无查询权限时，先在经营 BI 的「来菜 CLI」页面申请：
 
@@ -49,7 +51,7 @@ laicai-cli schema realtime
 laicai-cli operations +overview --month 2026-11 --format table
 ```
 
-浏览器内核对飞书账号、门店、有效期和本机配对号。号码不一致或不是本人发起就取消。网关认证与个人授权分开保存在系统凭据库，不要把任何密钥发给 AI。新个人授权激活后，同账号原授权会失效，包括其他设备和旧版。仅更新网关配置不会换发个人授权。`auth status` 是本机状态，`whoami` 才会联网核对。
+浏览器内核对飞书账号、门店、有效期和本机配对号。号码不一致或不是本人发起就取消。网关认证与个人授权分开保存在系统凭据库，不要把任何密钥发给 Agent 助手。新个人授权激活后，同账号原授权会失效，包括其他设备和旧版。仅更新网关配置不会换发个人授权。`auth status` 是本机状态，`whoami` 才会联网核对。
 
 ## 查数边界
 
@@ -64,7 +66,7 @@ laicai-cli operations +overview --month 2026-11 --format table
 | 需要做什么 | 命令或操作 |
 |---|---|
 | 检查正式版本 | `laicai-cli update --check` 只获取 GitHub 最新正式版清单与签名，不下载程序，不读取个人授权。 |
-| 安装更新 | 终端运行 `laicai-cli update`，确认后一起切换程序和已选 Skill。WorkBuddy 中先检查，获准后才执行 `laicai-cli update --yes`。不会在普通查数时更新。 |
+| 安装更新 | 终端运行 `laicai-cli update`，确认后一起切换程序和已选 Skill。Agent 助手应先检查，获准后才执行 `laicai-cli update --yes`。不会在普通查数时更新。 |
 | 查看或修复中断 | `laicai-cli skills repair --dry-run` 检查缺失文件。运行 `laicai-cli skills repair` 确认恢复，再重试上一步。若入口损坏，请参考 [npx 安装指南](INSTALL.md)重新预检。 |
 | 退出 | `laicai-cli auth logout` 先撤销个人授权再清理本机。仅本机移除不会撤销服务端授权。 |
 | 诊断 | `laicai-cli doctor` 不联网；`laicai-cli doctor --online` 需要已保存的授权，会探测网关和目录。 |
