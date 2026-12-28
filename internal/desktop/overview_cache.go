@@ -185,7 +185,7 @@ func (g gateway) overviewCatalog(ctx context.Context, c *credential, r bi.Reques
 	if !now.Before(c.ExpiresAt) {
 		return catalogReply{}, newProblem(3, "SHARE_EXPIRED", "个人凭证已到期，请运行 laicai-cli auth login。")
 	}
-	if failure := pausedRead(now); failure != nil {
+	if failure := pausedRead(time.Now); failure != nil {
 		return catalogReply{}, failure
 	}
 	v, err := g.readCatalog(ctx, c, true)

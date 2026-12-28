@@ -53,12 +53,12 @@ jobs:
           trap 'rm -rf "$scratch"' EXIT
           report="$scratch/result"
           status=0
-          go test -count=30 -timeout=10m -v -run '^(TestConcurrentReadProcesses|TestStaggeredPauseRecords|TestPauseWriterControls|TestReadDuringPausePublication|TestReadPauseAcrossProcesses|TestPauseWriteFailureKeepsOriginalServiceAdvice|TestConcurrentManualPauseTakesPriority|TestDefaultPauseBoundaries)$' ./internal/desktop >"$report" 2>&1 || status=$?
+          go test -count=30 -timeout=10m -v -run '^(TestConcurrentReadProcesses|TestStaggeredPauseRecords|TestPauseWriterControls|TestTemporaryPauseFileInUse|TestFullDayPauseUsesLockedClock|TestReadDuringPausePublication|TestReadPauseAcrossProcesses|TestPauseWriteFailureKeepsOriginalServiceAdvice|TestConcurrentManualPauseTakesPriority|TestDefaultPauseBoundaries)$' ./internal/desktop >"$report" 2>&1 || status=$?
           # Emit only fixed synthetic stages and numeric or allowlisted error codes.
           tr -d '\r' < "$report" | awk '
             /=== RUN   TestConcurrentReadProcesses\// { name=$NF; sub(/^.*\//, "", name); group="" }
             /=== RUN   TestStaggeredPauseRecords\// { name=$NF; sub(/^.*\//, "", name); group="STAGGER_" }
-            /CONTROL (FILE|LOCK) [a-z_]+ (OK|TIMEOUT|OTHER|[0-9]+)$/ { print "STAGE","CONTROL_"$(NF-2),$(NF-1),$NF }
+            /CONTROL (FILE|LOCK|TRANSIENT) [a-z_]+ (OK|TIMEOUT|OTHER|[0-9]+)$/ { print "STAGE","CONTROL_"$(NF-2),$(NF-1),$NF }
             /PAUSE [a-z_]+ (OK|TIMEOUT|OTHER|[0-9]+)$/ { if (name ~ /^(OK|PAYMENT_REQUIRED|RATE_LIMITED|BI_QUERY_BUSY)$/) print "STAGE",group name,$(NF-1),$NF }
             /--- (PASS|FAIL|SKIP): Test/ { if ($3 ~ /^Test[A-Za-z0-9_\/]+$/) print "CASE",$3,$2 }
             /^panic: test timed out/ { print "STAGE runner TIMEOUT" }
@@ -70,4 +70,7 @@ jobs:
           done
           [[ "$(grep -c -- '--- PASS: TestPauseWriterControls (' "$report")" == 30 ]]
           [[ "$(grep -c -- '--- PASS: TestReadDuringPausePublication (' "$report")" == 30 ]]
+          [[ "$(grep -c -- '--- PASS: TestTemporaryPauseFileInUse (' "$report")" == 30 ]]
+          [[ "$(grep -c -- '--- PASS: TestFullDayPauseUsesLockedClock (' "$report")" == 30 ]]
+          [[ "$(grep -c -- 'CONTROL TRANSIENT replace_retry 5' "$report")" == 60 ]]
           ! grep -q -- '--- SKIP:' "$report"

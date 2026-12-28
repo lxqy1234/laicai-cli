@@ -175,7 +175,7 @@ func TestOverviewStopsBeforeAnotherReadButAllowsRevoke(t *testing.T) {
 // without inheriting any process state, network connection or real vault.
 func TestReadPauseAcrossProcesses(t *testing.T) {
 	if os.Getenv("LAICAI_TEST_READ_PAUSE_CHILD") == "1" {
-		p := pausedRead(time.Now())
+		p := pausedRead(time.Now)
 		if p == nil || p.Code != "RATE_LIMITED" || !p.Recovery.Local ||
 			p.Recovery.RetryAfterSeconds <= 0 || p.Recovery.RetryAfterSeconds > 60 {
 			t.Fatal("missing pause in fresh process")
@@ -205,17 +205,17 @@ func TestReadPauseDeadlineConcurrentAndCorrupt(t *testing.T) {
 		}()
 	}
 	wg.Wait()
-	if p := pausedRead(now.Add(1100 * time.Millisecond)); p == nil || p.Recovery.RetryAfterSeconds != 29 {
+	if p := pauseAt(now.Add(1100 * time.Millisecond)); p == nil || p.Recovery.RetryAfterSeconds != 29 {
 		t.Fatal("shortened or misrounded hold")
 	}
-	if p := pausedRead(now.Add(30 * time.Second)); p != nil {
+	if p := pauseAt(now.Add(30 * time.Second)); p != nil {
 		t.Fatal("did not recover")
 	}
 	for _, raw := range []string{"corrupt", fmt.Sprintf(`{"code":"UNTRUSTED","httpStatus":429,"untilMs":%d}`, now.Add(time.Minute).UnixMilli()), strings.Repeat("x", 1024)} {
 		if err := os.WriteFile(pausePath(), []byte(raw), 0600); err != nil {
 			t.Fatal(err)
 		}
-		if pausedRead(now) != nil {
+		if pauseAt(now) != nil {
 			t.Fatal("untrusted cache affected query")
 		}
 	}
@@ -334,8 +334,8 @@ func TestDefaultPauseBoundaries(t *testing.T) {
 				t.Fatal("did not persist")
 			}
 			end := now.Add(time.Duration(tc.seconds) * time.Second)
-			last := pausedRead(end.Add(-time.Millisecond))
-			if last == nil || !last.Recovery.Local || last.Code != p.Code || last.Recovery.Action != p.Recovery.Action || pausedRead(end) != nil {
+			last := pauseAt(end.Add(-time.Millisecond))
+			if last == nil || !last.Recovery.Local || last.Code != p.Code || last.Recovery.Action != p.Recovery.Action || pauseAt(end) != nil {
 				t.Fatal("incorrect cooldown boundary")
 			}
 		})

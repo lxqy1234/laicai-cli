@@ -113,6 +113,97 @@ func TestPauseWriterControls(t *testing.T) {
 	}
 }
 
+// Hold a real, expired pause file across a real response. Release it only
+// after the first access-denied result, not on an assumed timer.
+func TestTemporaryPauseFileInUse(t *testing.T) {
+	for _, tc := range []struct {
+		status int
+		code   string
+	}{{429, "RATE_LIMITED"}, {503, "BI_QUERY_BUSY"}} {
+		t.Run(tc.code, func(t *testing.T) {
+			var requests atomic.Int32
+			c := clientForTest(t, func(w http.ResponseWriter, r *http.Request) {
+				requests.Add(1)
+				w.Header().Set("Retry-After", "30")
+				w.WriteHeader(tc.status)
+				fmt.Fprintf(w, `{"error":{"code":"%s"}}`, tc.code)
+			})
+			saveTestReader(t, c)
+			old := newProblem(6, tc.code, "test").withRecovery(tc.status, "wait", 30)
+			if !savePause(old, time.Now().Add(-time.Minute), 0) {
+				t.Fatal("seed")
+			}
+			f, err := os.Open(pausePath())
+			if err != nil {
+				t.Fatal("open control")
+			}
+			defer func() {
+				if f != nil {
+					_ = f.Close()
+				}
+			}()
+			oldTrace := pauseTrace
+			defer func() { pauseTrace = oldTrace }()
+			retries := 0
+			pauseTrace = func(stage string, err error) {
+				if stage != "replace_retry" {
+					return
+				}
+				retries++
+				t.Logf("CONTROL TRANSIENT %s %s", stage, diagnosticCode(err))
+				if retries != 1 || diagnosticCode(err) != "5" || f.Close() != nil {
+					t.Fatal("unexpected retry")
+				}
+				f = nil
+			}
+			_, err = c.Schema(t.Context())
+			assertProblem(t, err, tc.code)
+			p, ok := err.(*Problem)
+			if !ok || p.Recovery == nil || p.Recovery.PauseNotShared || p.Recovery.Local || p.Recovery.RetryAfterSeconds != 30 {
+				t.Fatal("lost original advice or failed to share")
+			}
+			if runtime.GOOS == "windows" && retries != 1 {
+				t.Fatal("file conflict did not exercise recovery")
+			}
+			_, err = c.Schema(t.Context())
+			assertProblem(t, err, tc.code)
+			p, ok = err.(*Problem)
+			if !ok || p.Recovery == nil || !p.Recovery.Local || requests.Load() != 1 {
+				t.Fatal("retried the network instead of the local file")
+			}
+		})
+	}
+}
+
+func TestFullDayPauseUsesLockedClock(t *testing.T) {
+	isolatedReadHome(t)
+	issued := time.Now()
+	p := newProblem(6, "RATE_LIMITED", "test").withRecovery(429, "wait", maxPauseSeconds)
+	if !savePause(p, issued, 0) {
+		t.Fatal("seed")
+	}
+	// A timestamp sampled before acquiring this shared lock can make a
+	// newly published full-day hold look longer than the permitted maximum.
+	got := pausedRead(func() time.Time {
+		other := flock.New(pausePath() + ".lock")
+		if ok, err := other.TryLock(); ok || err != nil {
+			_ = other.Unlock()
+			t.Fatal("clock sampled outside protected read")
+		}
+		return issued
+	})
+	if got == nil || got.Code != p.Code || got.Recovery.RetryAfterSeconds != maxPauseSeconds {
+		t.Fatal("full-day hold lost")
+	}
+	if pauseAt(issued.Add(maxPauseSeconds*time.Second)) != nil {
+		t.Fatal("did not resume at deadline")
+	}
+}
+
+func pauseAt(now time.Time) *Problem {
+	return pausedRead(func() time.Time { return now })
+}
+
 func diagnosticCode(err error) string {
 	var num syscall.Errno
 	switch {
@@ -431,7 +522,7 @@ func TestDiagnosticPressureStopsNextRead(t *testing.T) {
 			assertProblem(t, err, code)
 			_, err = c.Schema(context.Background())
 			assertProblem(t, err, code)
-			if n.Load() != 1 || !err.(*Problem).Recovery.Local || pausedRead(time.Now().Add(85*time.Second)) == nil {
+			if n.Load() != 1 || !err.(*Problem).Recovery.Local || pauseAt(time.Now().Add(85*time.Second)) == nil {
 				t.Fatal("missed shared hold")
 			}
 		})
@@ -451,8 +542,8 @@ func TestConcurrentManualPauseTakesPriority(t *testing.T) {
 			rememberPause(wait, now)
 			rememberPause(manual, now)
 		}
-		p := pausedRead(now.Add(85 * time.Second))
-		if p == nil || p.Code != "PAYMENT_REQUIRED" || p.Recovery.Action != "contact_admin" || pausedRead(now.Add(91*time.Second)) != nil {
+		p := pauseAt(now.Add(85 * time.Second))
+		if p == nil || p.Code != "PAYMENT_REQUIRED" || p.Recovery.Action != "contact_admin" || pauseAt(now.Add(91*time.Second)) != nil {
 			t.Fatal("lost manual advice or deadline")
 		}
 	}

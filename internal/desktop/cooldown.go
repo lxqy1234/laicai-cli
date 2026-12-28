@@ -3,10 +3,12 @@ package desktop
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"time"
 
 	"github.com/gofrs/flock"
@@ -106,7 +108,7 @@ func loadPause(path string, now time.Time) readPause {
 	return p
 }
 
-func pausedRead(now time.Time) *Problem {
+func pausedRead(clock func() time.Time) *Problem {
 	path := pausePath()
 	if path == "" {
 		return gateUnavailable
@@ -122,6 +124,9 @@ func pausedRead(now time.Time) *Problem {
 	if lock == nil {
 		return localFailure(1, "READ_GATE_UNAVAILABLE", "无法核对本机暂停状态，已停止后续请求。请稍后再试，或检查缓存目录权限。", "check_local", 0)
 	}
+	// A peer can publish a full-day hold while we wait. Validate its
+	// expiration against the time of the locked read, not the queue entry.
+	now := clock()
 	p := loadPause(path, now)
 	_ = lock.Unlock()
 	if p.Code == "" {
@@ -203,11 +208,31 @@ func savePause(failure *Problem, now time.Time, manualDelay int) bool {
 		pauseTrace("close", closeErr)
 		return false
 	}
-	err = os.Rename(f.Name(), path)
+	err = replacePause(f.Name(), path)
 	if previous.Until == 0 {
 		pauseTrace("publish", err)
 	} else {
 		pauseTrace("replace", err)
 	}
 	return err == nil
+}
+
+// Windows can return access denied when a reader lacks delete sharing.
+// Retry only the local replacement of a writable regular record. Keep
+// the original deadline and writer lock, and never remove the old file.
+func replacePause(from, path string) error {
+	err := os.Rename(from, path)
+	for _, delay := range []time.Duration{5, 10, 20} {
+		if runtime.GOOS != "windows" || !errors.Is(err, os.ErrPermission) {
+			break
+		}
+		info, statErr := os.Lstat(path)
+		if statErr != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0200 == 0 {
+			break
+		}
+		pauseTrace("replace_retry", err)
+		time.Sleep(delay * time.Millisecond)
+		err = os.Rename(from, path)
+	}
+	return err
 }

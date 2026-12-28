@@ -133,7 +133,7 @@ func (c *Client) forRead(ctx context.Context, diagnose bool) (active *credential
 	if a.Activation != "" && !diagnose {
 		return nil, nil, newProblem(3, "ACTIVATION_PENDING", pendingNotice)
 	}
-	if failure := pausedRead(time.Now()); failure != nil {
+	if failure := pausedRead(time.Now); failure != nil {
 		return nil, nil, failure
 	}
 	unlock, waited, err := readSlot(ctx, maxReadWait)
@@ -157,7 +157,7 @@ func (c *Client) forRead(ctx context.Context, diagnose bool) (active *credential
 		a = live
 	}
 	// A peer can have posted a cooldown while we waited for its slot.
-	if failure := pausedRead(time.Now()); failure != nil {
+	if failure := pausedRead(time.Now); failure != nil {
 		return nil, nil, failure
 	}
 	waiting := a.Activation != ""
@@ -173,7 +173,7 @@ func (c *Client) forRead(ctx context.Context, diagnose bool) (active *credential
 		if waiting {
 			return nil, nil, newProblem(3, "ACTIVATION_PENDING", "网关基础探测通过。"+pendingNotice+"若仍被拒绝，请管理员核对激活和目录接口权限。")
 		}
-		if failure := pausedRead(time.Now()); failure != nil {
+		if failure := pausedRead(time.Now); failure != nil {
 			return nil, nil, failure
 		}
 	}
@@ -421,7 +421,7 @@ func (c *Client) Overview(ctx context.Context, r bi.Request) (bi.Result, error) 
 		return bi.Result{}, err
 	}
 	// A concurrent process can receive a 429 while this catalog is in flight.
-	if failure := pausedRead(time.Now()); failure != nil {
+	if failure := pausedRead(time.Now); failure != nil {
 		return bi.Result{}, failure
 	}
 	var reply struct {
