@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -43,6 +44,89 @@ func isolatedReadHome(t *testing.T) {
 // Ten fresh OS processes sharing just one synthetic user's cache, not a
 // shared Go semaphore. Hold the first four at query after all four catalogs.
 func TestConcurrentReadProcesses(t *testing.T) {
+	runReadProcesses(t, false)
+}
+
+// Force successive, longer Retry-After values to test actual replacements,
+// not just the much more frequent reuse of the first published record.
+func TestStaggeredPauseRecords(t *testing.T) {
+	runReadProcesses(t, true)
+}
+
+// Deliberately hold the existing record open, then hold a shared lock.
+// Record these controls separately from normal multiprocess observations.
+func TestPauseWriterControls(t *testing.T) {
+	isolatedReadHome(t)
+	p := newProblem(6, "RATE_LIMITED", "test").withRecovery(429, "wait", 30)
+	now := time.Now()
+	if !savePause(p, now, 0) {
+		t.Fatal("seed")
+	}
+	oldTrace := pauseTrace
+	defer func() { pauseTrace = oldTrace }()
+	var stage, code string
+	pauseTrace = func(s string, e error) {
+		stage, code = s, diagnosticCode(e)
+	}
+	handle, err := os.Open(pausePath())
+	if err != nil {
+		t.Fatal("open control")
+	}
+	later := now.Add(time.Second)
+	ok := savePause(p, later, 0)
+	t.Logf("CONTROL FILE %s %s", stage, code)
+	if handle.Close() != nil {
+		t.Fatal("close control")
+	}
+	// On Unix a held reader does not prevent replacing its path. A native
+	// Windows open handle without delete sharing must block the replacement.
+	if runtime.GOOS == "windows" {
+		if ok || stage != "replace" || code == "OK" {
+			t.Fatal("unexpected file control")
+		}
+		if v := loadPause(pausePath(), time.Now()); v.Until != now.Add(30*time.Second).UnixMilli() {
+			t.Fatal("previous record damaged")
+		}
+	}
+	if !savePause(p, later, 0) {
+		t.Fatal("no file recovery")
+	}
+	lock := flock.New(pausePath() + ".lock")
+	if ok, err := lock.TryRLock(); err != nil || !ok {
+		t.Fatal("lock control")
+	}
+	defer lock.Unlock()
+	last := later.Add(time.Second)
+	ok = savePause(p, last, 0)
+	t.Logf("CONTROL LOCK %s %s", stage, code)
+	if ok || stage != "writer_lock" || code != "TIMEOUT" {
+		t.Fatal("unexpected lock control")
+	}
+	if lock.Unlock() != nil || !savePause(p, last, 0) {
+		t.Fatal("no lock recovery")
+	}
+	if v := loadPause(pausePath(), time.Now()); v.Until != last.Add(30*time.Second).UnixMilli() {
+		t.Fatal("recovery lost deadline")
+	}
+	if files, err := filepath.Glob(filepath.Join(filepath.Dir(pausePath()), ".read-pause-*")); err != nil || len(files) != 0 {
+		t.Fatal("temporary file leak")
+	}
+}
+
+func diagnosticCode(err error) string {
+	var num syscall.Errno
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		return "TIMEOUT"
+	case errors.As(err, &num):
+		return strconv.Itoa(int(num))
+	case err != nil:
+		return "OTHER"
+	}
+	return "OK"
+}
+
+func runReadProcesses(t *testing.T, stagger bool) {
 	if url := os.Getenv("LAICAI_TEST_GATE_URL"); url != "" {
 		if !regexp.MustCompile(`^http://127\.0\.0\.1:[0-9]+$`).MatchString(url) {
 			t.Fatal("loopback fixture required")
@@ -52,17 +136,7 @@ func TestConcurrentReadProcesses(t *testing.T) {
 		saveTestReader(t, c)
 		var trace []string
 		pauseTrace = func(stage string, err error) {
-			code := "OK"
-			var num syscall.Errno
-			switch {
-			case errors.Is(err, context.DeadlineExceeded):
-				code = "TIMEOUT"
-			case errors.As(err, &num):
-				code = strconv.Itoa(int(num))
-			case err != nil:
-				code = "OTHER"
-			}
-			trace = append(trace, "PAUSE "+stage+" "+code)
+			trace = append(trace, "PAUSE "+stage+" "+diagnosticCode(err))
 		}
 		q, _ := bi.Overview(bi.Filters{Month: "2026-11"})
 		_, err := c.Overview(context.Background(), q)
@@ -118,11 +192,16 @@ func TestConcurrentReadProcesses(t *testing.T) {
 					return
 				}
 				defer active.Add(-1)
-				queries.Add(1)
+				index := queries.Add(1)
 				entered <- struct{}{}
 				<-barrier
 				if tc.status != 200 {
-					w.Header().Set("Retry-After", "30")
+					delay := 30
+					if stagger {
+						time.Sleep(time.Duration(index-1) * 12 * time.Millisecond)
+						delay = 60 + int(index)
+					}
+					w.Header().Set("Retry-After", strconv.Itoa(delay))
 					w.WriteHeader(tc.status)
 					fmt.Fprintf(w, `{"error":{"code":"%s"}}`, tc.want)
 					return
@@ -161,6 +240,7 @@ func TestConcurrentReadProcesses(t *testing.T) {
 			if !waited || err.(*Problem).Recovery.HTTPStatus != 0 || !err.(*Problem).Recovery.Local {
 				t.Fatal("incorrect local attribution")
 			}
+			started := time.Now()
 			resume()
 			local := 0
 			for i, cmd := range cmds {
@@ -183,6 +263,12 @@ func TestConcurrentReadProcesses(t *testing.T) {
 			t.Logf("offered=%d schema=%d query=%d peak=%d local=%d", total, schemas.Load(), queries.Load(), peak.Load(), local)
 			if peak.Load() != maxReads || active.Load() != 0 || schemas.Load() != want || queries.Load() != want || local != total-int(want) {
 				t.Fatal("wrong admission, repeated request or missed pause")
+			}
+			if stagger && tc.status != 200 {
+				p := loadPause(pausePath(), time.Now())
+				if p.Code != tc.want || p.Until < started.Add((60+maxReads)*time.Second).UnixMilli() {
+					t.Fatal("longest pause not preserved")
+				}
 			}
 			for i := 0; i < maxReads; i++ {
 				info, err := os.Stat(pausePath() + ".slot-" + strconv.Itoa(i))
