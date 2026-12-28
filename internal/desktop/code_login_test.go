@@ -222,6 +222,9 @@ func TestDeviceLoginDoesNotPrintACodeIntoARedirectedFile(t *testing.T) {
 	defer f.Close()
 	_, err = c.LoginDevice(t.Context(), false, f)
 	assertProblem(t, err, "INTERACTIVE_REQUIRED")
+	if strings.Contains(err.Error(), "--device-code") || !strings.Contains(err.Error(), "经营 BI 网页") {
+		t.Fatal("redirected login should refer to the supported browser flow")
+	}
 	null, err := os.OpenFile(os.DevNull, os.O_WRONLY, 0)
 	if err != nil {
 		t.Fatal(err)
@@ -349,6 +352,9 @@ func TestDesktopWithNoWorkingBrowserFallsBackBeforeConsent(t *testing.T) {
 	assertProblem(t, err, "DEVICE_CODE_UNAVAILABLE")
 	if starts.Load() != 1 || !strings.Contains(log.String(), "原配对号已作废") {
 		t.Fatal("missing fallback or invalidation notice")
+	}
+	if strings.Contains(log.String(), "改用设备码登录") || !strings.Contains(err.Error(), "经营 BI 网页") {
+		t.Fatal("failed fallback must not recommend an unavailable device login")
 	}
 	if s, err := c.Status(); err != nil || s.Status != "not_connected" {
 		t.Fatal("private entry refusal must not leave a login")

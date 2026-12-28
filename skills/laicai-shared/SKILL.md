@@ -1,30 +1,40 @@
 ---
 name: laicai-shared
-description: 检查来菜 CLI 的版本、Agent 助手对 Skill 的识别、登录与权限，排查设备码配对、授权失效和无法查数。
+description: 检查来菜 CLI 版本、Skill 安装状态和经营 BI 权限，排查登录、授权和查询错误。
 ---
 
 # 来菜 CLI 诊断
 
-## 找到正确的程序
+正式版支持 Apple 芯片 Mac。CLI 和 Agent 助手应使用同一系统账号。其他平台或无法使用本机浏览器时，请使用经营 BI 网页。
 
-正式版 2.0.0 只开放 Apple 芯片 Mac。Windows、Linux、设备码和短期会话是 2.1 候选功能；未提供对应签名包时用经营 BI 网页。
+## 本机检查
 
-在与 Agent 助手相同的设备和系统用户下运行。找不到命令或 PATH 指向旧版时，用以下完整入口替换 `laicai-cli`，保留引号，不改 PATH：
+找不到命令或 PATH 指向旧版时，将 `laicai-cli` 换为 `"$HOME/.local/bin/laicai-cli"`，保留引号。
 
-- Bash / Zsh：`"$HOME/.local/bin/laicai-cli"`
-- PowerShell：`& "$env:LOCALAPPDATA\Laicai\bin\laicai-cli.exe"`
-- CMD：`"%LOCALAPPDATA%\Laicai\bin\laicai-cli.exe"`
+- `laicai-cli doctor`：检查程序、协议、Skill 版本和命令路径。
+- `laicai-cli skills list`：查看目标助手的 `targets[].existing`。目录中有同名项不代表助手已加载 Skill，需在新会话中确认。
 
-`laicai-cli doctor` 离线区分程序、协议、Skill 版本和 PATH。`laicai-cli skills list` 看目标的 `targets[].existing`；内置、已安装和新会话实际识别是三件事。只做自检时到此为止。
+仅做自检时，无需登录或联网。
 
-## 按问题核对授权
+## 授权
 
-- `laicai-cli auth status` 只看本机。联网核实身份用 `laicai-cli whoami`，查看本人最新目录用 `laicai-cli schema`，只核对经营概览权限用 `laicai-cli schema realtime`。按需选一条，不在每次查数前重复执行。仅明确要求演示时用 `laicai-cli schema --demo`，标明虚构样例不代表本人权限。
-- 未登录、过期或被注销（`SHARE_REVOKED`）时停止查数。请本人在交互终端运行 `laicai-cli auth login`，核对飞书账号、配对号、门店范围和有效期再确认。新授权激活会替换同账号原授权，包括其他设备和旧版。若提示待激活，用同一命令恢复。
-- 无浏览器且 CLI 与 BI 均支持时，由本人运行 `laicai-cli auth login --device-code`，在自己的手机或电脑打开终端显示的 BI 地址，亲自输入本次 8 位设备码（最多 5 分钟），核对设备和审计说明。以原终端报告成功为准。非交互环境不发起登录。Agent 助手不代收、记录或转发配对码、链接或凭据，不代确认，不读取旧凭据或手拼认证头。
-- Linux 缺少 Secret Service 时，仅在支持安全短会话的环境使用，最长 15 分钟，到期本人重验。凭据库锁定或超时先恢复凭据库，不改存明文。`SESSION_RESTART_REQUIRED` 时先退出再重新配对。
-- 退出用 `laicai-cli auth logout`。`--local` 只清本机；若 `revocationConfirmed` 为 false 或报 `REVOCATION_UNCONFIRMED`，到 BI 核对撤销结果。
+| 需要确认的内容 | 命令 |
+|---|---|
+| 本机登录记录 | `laicai-cli auth status` |
+| 当前身份和权限范围 | `laicai-cli whoami` |
+| 可访问的数据集和门店 | `laicai-cli schema` |
+| 经营概览权限 | `laicai-cli schema realtime` |
 
-## 失败时停止，不自动重试
+按需选择一条，无需在每次查询前逐项检查。仅在明确要求演示时使用 `laicai-cli schema --demo`，注明这是虚构目录。
 
-权限不足先在 BI 核对。429 或 503 繁忙按 `recovery.retryAfterSeconds` 等待；402 或 `contact_admin` 请管理员核查。不要切账号、重登或并行重试。退出码 42 表示当前版本停用，用 `laicai-cli update --check` 检查，由用户确认更新。
+未登录、授权过期或被撤销时，先停止查询。请本人在终端运行 `laicai-cli auth login`，在浏览器核对飞书账号、配对号、门店范围和有效期。待激活时可用同一命令恢复。
+
+新授权会替换同一账号的原授权，包括其他设备和旧版。Agent 助手不代为确认，不收集或转发配对号、链接和凭据。钥匙串锁定或超时时，先恢复钥匙串访问。
+
+用户要求退出时运行 `laicai-cli auth logout`。若 `revocationConfirmed` 为 `false` 或收到 `REVOCATION_UNCONFIRMED`，请到经营 BI 核对。`laicai-cli auth logout --local` 只清除本机记录，不撤销服务端授权。
+
+## 查询失败
+
+- 权限不足：在经营 BI 核对权限。收到 `SHARE_REVOKED` 时请本人重新验证。
+- 402、429 或 503：按 `recovery.action` 处理。`wait` 表示至少等待 `recovery.retryAfterSeconds` 指定的秒数；`contact_admin` 表示联系管理员。不要自动重试、换账号或重新登录。
+- 退出码 42：当前版本停用。用 `laicai-cli update --check` 检查更新，请用户确认后再升级。

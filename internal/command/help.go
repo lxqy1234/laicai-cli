@@ -5,8 +5,13 @@ import (
 	"github.com/lxqy1234/laicai-cli/internal/version"
 )
 
+const loginSupport = `正式版仅支持 Apple 芯片 Mac。当前经营 BI 不支持设备码登录。
+其他平台或无法使用本机浏览器时，请使用经营 BI 网页。`
+
 var usage = `来菜 CLI  ` + version.CLI + `  ·  经营概览
 用法  laicai-cli <命令> [选项]
+
+` + loginSupport + `
 
 首次使用
   用 npx 安装：https://github.com/lxqy1234/laicai-cli/blob/main/INSTALL.md
@@ -17,11 +22,10 @@ var usage = `来菜 CLI  ` + version.CLI + `  ·  经营概览
 
 本机检查
   doctor [--online]               本机自检；--online 另核验网关与目录
-  auth login [--device-code] [--replace]
-                                  浏览器授权；无桌面时用另一台设备确认
+  auth login [--replace]          本人在本机浏览器核对飞书账号和配对号
   auth status                     只看本机授权状态
   whoami                          联网核验当前身份和范围
-  auth logout [--local]           撤销本次登录再清理本机
+  auth logout [--local]           撤销本次授权；--local 仅清理本机记录
   skills list [--agent workbuddy|codex]
                                   列出内置 Skill，检查宿主目录，不写文件
   skills install --agent workbuddy  将配套 Skill 接入 Agent 助手
@@ -60,15 +64,20 @@ func help(command string) string {
 	case "doctor":
 		return "laicai-cli doctor [--online] [--format json|table]\n默认只做本机检查；--online 先探测网关再核验本人目录。"
 	case "auth", "auth status", "auth login", "auth logout":
-		return `laicai-cli auth login [--device-code] [--replace]
-默认打开本机浏览器。SSH 或无桌面时自动切换设备码，也可用 --device-code 手动指定。
-在本人手机或电脑上打开终端提供的经营 BI 地址，输入本次设备码。不要把设备码转发给他人或 Agent 助手。
-无持久凭据库且支持安全短会话时，授权最多 15 分钟，到期需本人重验。
+		return `laicai-cli auth login [--replace]    本机浏览器授权；--device-code 当前不可用
 laicai-cli auth status               只查看本机记录，不代表实时授权
-laicai-cli auth logout [--local]     撤销后退出；--local 只清本机，不撤销服务端授权
-授权到期或被撤销时，请本人重新登录。--replace 可主动换发；临时会话提示 SESSION_RESTART_REQUIRED 时请先 auth logout。
-激活后会替换同账号原授权（包括 1.x 和其他设备）。核对配对号后再确认。
-本人确认设备审计后，向 BI 加密上报安装实例、设备名、可用的 MAC、系统、架构、环境及版本。`
+laicai-cli auth logout [--local]     默认先撤销授权再清理本机
+
+` + loginSupport + `
+
+请本人在本机浏览器核对飞书账号、配对号、门店范围和有效期。配对号不一致时请取消。
+不要向他人或 Agent 助手发送配对号、链接或凭据。
+授权到期或被撤销时，请重新登录。待激活时再次运行 auth login 可恢复。
+--replace 用于主动换发。新授权激活后会替换同一账号的原授权，包括旧版和其他设备。
+--local 不撤销服务端授权，只清理本机记录。退出时如未确认撤销，请到经营 BI 核对。
+
+BI 请求携带程序和协议版本。仅在服务启用设备审计并经本人确认后，才按授权范围加密发送
+设备名称、可用的 MAC 地址和操作系统；扩展授权还包括安装标识、架构、运行环境和程序版本。`
 	case "whoami":
 		return "laicai-cli whoami [--format json|table]\n查询本人已获授权的角色和门店范围。"
 	case "install", "skills", "skills list", "skills install", "skills repair":

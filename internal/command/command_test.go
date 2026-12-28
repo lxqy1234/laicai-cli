@@ -88,6 +88,31 @@ func TestHelpIsOffline(t *testing.T) {
 	}
 }
 
+func TestHelpDescribesAvailableLogin(t *testing.T) {
+	for _, cmd := range []string{"", "auth", "auth login", "auth status", "auth logout"} {
+		text := runOK(t, append(strings.Fields(cmd), "--help")...)
+		for _, want := range []string{"仅支持 Apple 芯片 Mac", "本机浏览器", "不支持设备码登录", "经营 BI 网页"} {
+			if !strings.Contains(text, want) {
+				t.Errorf("%q help missing %q", cmd, want)
+			}
+		}
+		for _, obsolete := range []string{"无桌面时用另一台设备确认", "自动切换设备码", "输入本次设备码", "短会话"} {
+			if strings.Contains(text, obsolete) {
+				t.Errorf("%q help advertises unavailable login: %q", cmd, obsolete)
+			}
+		}
+	}
+	text := runOK(t, "auth", "login", "--device-code", "--help")
+	for _, want := range []string{
+		"--device-code 当前不可用", "不支持设备码登录", "配对号", "待激活",
+		"--replace", "--local 不撤销服务端授权", "本人确认", "加密发送",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("auth login help missing %q", want)
+		}
+	}
+}
+
 func TestAliasesProduceIdenticalRequestsAndResults(t *testing.T) {
 	for _, opts := range []string{
 		"--demo",

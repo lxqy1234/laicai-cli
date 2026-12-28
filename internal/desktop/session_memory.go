@@ -12,7 +12,7 @@ const (
 	startupLimit     = 4 * time.Second
 )
 
-var sessionRestart = newProblem(3, "SESSION_RESTART_REQUIRED", "当前短期会话不能延长或换发。请先运行 laicai-cli auth logout，再运行 laicai-cli auth login --device-code 重新验证。")
+var sessionRestart = newProblem(3, "SESSION_RESTART_REQUIRED", "当前短期会话不能延长或换发。请先运行 laicai-cli auth logout，再由本人重新登录。无法使用本机浏览器时，请使用经营 BI 网页。")
 
 type linuxStorage int
 

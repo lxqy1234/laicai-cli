@@ -225,7 +225,7 @@ func (c *Client) login(ctx context.Context, replace, deviceCode bool, progress i
 	// any user decision. Never turn denial, cancellation or timeout into a new login.
 	if p, ok := err.(*Problem); ok && ctx.Err() == nil &&
 		(p.Code == "BROWSER_UNAVAILABLE" || p.Code == "LOOPBACK_UNAVAILABLE") {
-		if _, err := io.WriteString(progress, "本机浏览器授权不可用，原配对号已作废。改用设备码登录。\n"); err != nil {
+		if _, err := io.WriteString(progress, "本机浏览器授权不可用，原配对号已作废。正在检查其他登录方式。\n"); err != nil {
 			return Status{}, deviceCancelled
 		}
 		return c.deviceLogin(ctx, original, replace, progress)

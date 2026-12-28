@@ -20,8 +20,12 @@ func TestFailedUpdateLeavesBothClientsAndProgramUntouched(t *testing.T) {
 	must(t, err)
 	before, err := l.load()
 	must(t, err)
+	// Offer the stable counterpart of the development build, not a fixed
+	// version that becomes a downgrade as soon as the next patch starts.
+	next, _, _ := strings.Cut(before.Version, "-")
+	nextSkills, _, _ := strings.Cut(before.SkillsVersion, "-")
 	source := &failedSource{offer: release.Offer{Manifest: release.Manifest{
-		Version: "2.1.0", SkillsVersion: "2.1.0", Protocol: version.Protocol, Sequence: 1,
+		Version: next, SkillsVersion: nextSkills, Protocol: version.Protocol, Sequence: before.Sequence + 1,
 		Notes: "验证更新", ExpiresAt: time.Now().Add(time.Minute)},
 		Target: release.Artifact{Program: release.File{Size: 3, SHA256: strings.Repeat("1", 64)}}}}
 	req := Request{Action: "update", Check: true}

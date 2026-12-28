@@ -11,8 +11,8 @@ const Protocol = "1.4.0"
 
 // The Agent stamps these public values into a build before platform signing.
 var (
-	CLI      = "2.1.0-dev.1"
-	Skills   = "2.1.0-dev.1"
+	CLI      = "2.1.1-dev.1"
+	Skills   = "2.1.1-dev.1"
 	Sequence = "0"
 )
 

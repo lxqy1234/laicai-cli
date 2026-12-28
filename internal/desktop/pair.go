@@ -199,7 +199,7 @@ func (c *Client) pair(ctx context.Context, original *credential, replace bool, p
 	}
 	listener, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
-		return Status{}, newProblem(3, "LOOPBACK_UNAVAILABLE", "无法启动本机接收端。可改用 laicai-cli auth login --device-code，无需开放端口。")
+		return Status{}, newProblem(3, "LOOPBACK_UNAVAILABLE", "无法启动本机接收端。请检查本机回环连接，或使用经营 BI 网页。")
 	}
 	defer listener.Close()
 	var id [16]byte
@@ -233,7 +233,7 @@ func (c *Client) pair(ctx context.Context, original *credential, replace bool, p
 		return r.interrupt(newProblem(3, "CANCELLED", "未确认配对号，未打开浏览器，原授权不变。"))
 	}
 	if c.open(c.server.base+"/cli/authorize#"+fields.Encode()) != nil {
-		return r.interrupt(newProblem(3, "BROWSER_UNAVAILABLE", "无法打开默认浏览器。请运行 laicai-cli auth login --device-code，用本人手机或电脑确认。"))
+		return r.interrupt(newProblem(3, "BROWSER_UNAVAILABLE", "无法打开默认浏览器。请检查本机浏览器设置，或使用经营 BI 网页。"))
 	}
 	timer := time.NewTimer(7 * time.Minute)
 	defer timer.Stop()
