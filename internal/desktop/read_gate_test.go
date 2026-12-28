@@ -15,6 +15,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/gofrs/flock"
@@ -209,6 +210,44 @@ func TestReadDuringPausePublication(t *testing.T) {
 	}
 }
 
+// A writer publishes the maximum valid delay while the reader waits.
+// A timestamp captured before locking makes it look longer than a day.
+func TestFullDayPauseDuringPublication(t *testing.T) {
+	isolatedReadHome(t)
+	if err := os.MkdirAll(filepath.Dir(pausePath()), 0700); err != nil {
+		t.Fatal(err)
+	}
+	synctest.Test(t, func(t *testing.T) {
+		writer := lockPause(pausePath(), true)
+		if writer == nil {
+			t.Fatal("cannot hold writer lock")
+		}
+		end := time.Now().Add(time.Millisecond + 24*time.Hour)
+		time.AfterFunc(time.Millisecond, func() {
+			defer writer.Unlock()
+			data := fmt.Sprintf(`{"code":"RATE_LIMITED","httpStatus":429,"untilMs":%d}`, end.UnixMilli())
+			if err := os.WriteFile(pausePath(), []byte(data), 0600); err != nil {
+				t.Error(err)
+			}
+		})
+		check := func(seconds int) {
+			t.Helper()
+			p := pausedRead(time.Now)
+			if p == nil || p.Code != "RATE_LIMITED" || p.Recovery == nil ||
+				!p.Recovery.Local || p.Recovery.RetryAfterSeconds != seconds {
+				t.Fatalf("expected a local pause of %d seconds, got %v", seconds, p)
+			}
+		}
+		check(86400)
+		time.Sleep(time.Until(end) - time.Millisecond)
+		check(1)
+		time.Sleep(time.Millisecond)
+		if pausedRead(time.Now) != nil {
+			t.Fatal("pause did not end at the original deadline")
+		}
+	})
+}
+
 func TestReadGateRecoversAfterInterruptedProcess(t *testing.T) {
 	if os.Getenv("LAICAI_TEST_GATE_CRASH") == "1" {
 		for i := 0; i < maxReads; i++ {
@@ -321,7 +360,7 @@ func TestDiagnosticPressureStopsNextRead(t *testing.T) {
 			assertProblem(t, err, code)
 			_, err = c.Schema(context.Background())
 			assertProblem(t, err, code)
-			if n.Load() != 1 || !err.(*Problem).Recovery.Local || pausedRead(time.Now().Add(85*time.Second)) == nil {
+			if n.Load() != 1 || !err.(*Problem).Recovery.Local || pauseAt(time.Now().Add(85*time.Second)) == nil {
 				t.Fatal("missed shared hold")
 			}
 		})
@@ -341,8 +380,8 @@ func TestConcurrentManualPauseTakesPriority(t *testing.T) {
 			rememberPause(wait, now)
 			rememberPause(manual, now)
 		}
-		p := pausedRead(now.Add(85 * time.Second))
-		if p == nil || p.Code != "PAYMENT_REQUIRED" || p.Recovery.Action != "contact_admin" || pausedRead(now.Add(91*time.Second)) != nil {
+		p := pauseAt(now.Add(85 * time.Second))
+		if p == nil || p.Code != "PAYMENT_REQUIRED" || p.Recovery.Action != "contact_admin" || pauseAt(now.Add(91*time.Second)) != nil {
 			t.Fatal("lost manual advice or deadline")
 		}
 	}
