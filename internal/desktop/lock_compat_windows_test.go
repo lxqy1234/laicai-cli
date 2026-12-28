@@ -12,7 +12,7 @@ import (
 
 // Old and new CLI processes must still lock the same byte of the same file.
 func TestWindowsPauseLockCompatibility(t *testing.T) {
-	const budget = 200 * time.Millisecond
+	const budget = 1500 * time.Millisecond
 	for _, tc := range []struct {
 		name                 string
 		oldWriter, newWriter bool
@@ -73,23 +73,25 @@ func TestWindowsPauseLockCompatibility(t *testing.T) {
 				if shared {
 					return
 				}
-				if ok, err := tryOld(); err != nil || !ok {
-					t.Fatal("cannot reacquire legacy lock")
-				}
-				// Release between retry ticks, well before the deadline.
-				const held = 27 * time.Millisecond
-				start = time.Now()
-				time.AfterFunc(held, func() {
-					if old.Unlock() != nil {
-						t.Error("legacy release failed")
+				// Release between retry ticks, including the observed stall
+				// and a late release with several polls left before timeout.
+				for _, held := range []time.Duration{27 * time.Millisecond, 548 * time.Millisecond, 1477 * time.Millisecond} {
+					if ok, err := tryOld(); err != nil || !ok {
+						t.Fatal("cannot reacquire legacy lock")
 					}
-				})
-				current = lockPause(path, tc.newWriter)
-				elapsed = time.Since(start)
-				if current == nil || current.Unlock() != nil || elapsed < held || elapsed >= budget {
-					t.Fatal("did not acquire after legacy release within budget")
+					start = time.Now()
+					time.AfterFunc(held, func() {
+						if old.Unlock() != nil {
+							t.Error("legacy release failed")
+						}
+					})
+					current = lockPause(path, tc.newWriter)
+					elapsed = time.Since(start)
+					if current == nil || current.Unlock() != nil || elapsed < held || elapsed >= budget {
+						t.Fatalf("did not acquire after legacy release within budget: held=%v elapsed=%v", held, elapsed)
+					}
+					checkClosed()
 				}
-				checkClosed()
 			})
 		})
 	}

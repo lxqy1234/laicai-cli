@@ -83,3 +83,40 @@ jobs:
       - name: Verify read admission during a fresh native build
         if: "!cancelled() && steps.ready.outcome == 'success'"
         run: node .github/windows-check.cjs cold
+
+      - name: Windows race detector
+        if: "!cancelled() && steps.ready.outcome == 'success'"
+        env:
+          CGO_ENABLED: '1'
+          GORACE: atexit_sleep_ms=0
+        run: node .github/windows-check.cjs race
+
+      - name: Real npx over loopback HTTPS with test-only keys
+        if: "!cancelled() && steps.ready.outcome == 'success'"
+        env:
+          LAICAI_NPX_TLS_TEST: '1'
+        run: |
+          report="$(mktemp)"
+          trap 'rm -f "$report"' EXIT
+          rc=0
+          node --test --test-reporter=tap bootstrap/install.test.cjs bootstrap/native.test.cjs > "$report" 2>&1 || rc=$?
+          awk '
+            /^# tests / {n=$3+0}
+            /^# pass / {p=$3+0}
+            /^# fail / {f=$3+0}
+            /^# skipped / {s=$3+0}
+            /^ok [0-9]+ - local npx entry/ {native=1}
+            /^[[:space:]]*ok [0-9]+ - CMD .*npx HTTPS .*windows-amd64/ {cmd=1}
+            /^[[:space:]]*ok [0-9]+ - PowerShell 5[.]1 .*npx HTTPS .*windows-amd64/ {ps=1}
+            END {
+              printf("WIN212 {\"phase\":\"native\",\"kind\":\"npx\",\"total\":%d,\"pass\":%d,\"failures\":%d,\"skips\":%d,\"cmd\":%d,\"powershell51\":%d}\n", n,p,f,s,cmd,ps)
+              if (!native || !cmd || !ps || n<11 || p!=n || f || s) exit 1
+            }
+          ' "$report"
+          exit "$rc"
+
+      - name: Credential Manager round trip in a new synthetic namespace
+        if: "!cancelled() && steps.ready.outcome == 'success'"
+        env:
+          LAICAI_NATIVE_VAULT_TEST: '1'
+        run: node .github/windows-check.cjs native

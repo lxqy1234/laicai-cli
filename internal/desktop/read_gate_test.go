@@ -49,7 +49,6 @@ func TestConcurrentReadProcesses(t *testing.T) {
 		c := New()
 		c.server = fixedGateway(url)
 		saveTestReader(t, c)
-		defer captureStages()()
 		q, _ := bi.Overview(bi.Filters{Month: "2026-11"})
 		_, err := c.Overview(context.Background(), q)
 		want := os.Getenv("LAICAI_TEST_GATE_CODE")
@@ -147,9 +146,7 @@ func TestConcurrentReadProcesses(t *testing.T) {
 			resume()
 			local := 0
 			for i, cmd := range cmds {
-				err := cmd.Wait()
-				reportStages(t, strconv.Itoa(i), output[i].Bytes())
-				if err != nil {
+				if err := cmd.Wait(); err != nil {
 					t.Errorf("child %d: %v %s", i, err, output[i].String())
 				}
 				if strings.Contains(output[i].String(), "stopped locally") {

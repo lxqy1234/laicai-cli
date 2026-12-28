@@ -35,38 +35,14 @@ const (
 	pauseLockPoll   = 5 * time.Millisecond
 )
 
-// Diagnostic branch only. The worker records bounded stage timings in memory.
-var pauseEvent = func(string, time.Time, error) {}
-
-func releaseTimed(lock *pauseLock, mode string, started time.Time) {
-	end := time.Now()
-	err := lock.Unlock()
-	pauseEvent(mode+"unlock", end, err)
-	pauseEvent(mode+"hold", started, err)
-}
-
 // A reader must not mistake an in-progress replacement for an empty cache.
 // Use the same persistent lock for both sides; never hold it across HTTP.
 func lockPause(path string, exclusive bool) *pauseLock {
-	started := time.Now()
-	mode := "r"
-	if exclusive {
-		mode = "w"
-	}
 	name := path + ".lock"
 	if path == "" || !regularOrAbsent(name) {
-		pauseEvent(mode+"stat", started, os.ErrInvalid)
 		return nil
 	}
-	pauseEvent(mode+"stat", started, nil)
-	started = time.Now()
-	lock := acquirePauseLock(name, exclusive)
-	if lock == nil {
-		pauseEvent(mode+"lock", started, os.ErrInvalid)
-		return nil
-	}
-	pauseEvent(mode+"lock", started, nil)
-	return lock
+	return acquirePauseLock(name, exclusive)
 }
 
 func (p readPause) reason() string {
@@ -124,11 +100,9 @@ func pausedRead(clock func() time.Time) *Problem {
 	}
 	// A peer can publish a full-day hold while we wait. Validate its
 	// expiration against the time of the locked read, not the queue entry.
-	readStart := time.Now()
 	now := clock()
 	p := loadPause(path, now)
-	pauseEvent("rload", readStart, nil)
-	releaseTimed(lock, "r", readStart)
+	_ = lock.Unlock()
 	if p.Code == "" {
 		return nil
 	}
@@ -166,35 +140,25 @@ func savePause(failure *Problem, now time.Time, manualDelay int) bool {
 	}
 	p.Until = now.Add(time.Duration(seconds) * time.Second).UnixMilli()
 	path := pausePath()
-	if path == "" {
-		pauseEvent("path", now, os.ErrInvalid)
+	if path == "" || os.MkdirAll(filepath.Dir(path), 0700) != nil {
 		return false
 	}
-	started := time.Now()
-	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
-		pauseEvent("mkdir", started, err)
-		return false
-	}
-	pauseEvent("mkdir", started, nil)
 	lock := lockPause(path, true)
 	if lock == nil {
 		return false
 	}
 	var temp string
-	held := time.Now()
 	defer func() {
-		releaseTimed(lock, "w", held)
+		_ = lock.Unlock()
+		// A successful rename consumed the temporary file. Never hold the
+		// writer lock while cleaning up a failed, private write.
 		if temp != "" {
-			start := time.Now()
-			cleanupErr := os.Remove(temp)
-			pauseEvent("cleanup", start, cleanupErr)
+			_ = os.Remove(temp)
 		}
 	}()
 	// Concurrent responses can arrive out of order. A "wait" response
 	// never supersedes a manual intervention or shortens a longer hold.
-	started = time.Now()
 	previous := loadPause(path, time.Now())
-	pauseEvent("wload", started, nil)
 	if previous.Manual != p.Manual {
 		until := max(previous.Until, p.Until)
 		if previous.Manual {
@@ -202,22 +166,15 @@ func savePause(failure *Problem, now time.Time, manualDelay int) bool {
 		}
 		p.Until = until
 	} else if previous.Until >= p.Until {
-		pauseEvent("covered", started, nil)
 		return true
 	}
-	started = time.Now()
 	f, err := os.CreateTemp(filepath.Dir(path), ".read-pause-")
-	pauseEvent("create", started, err)
 	if err != nil {
 		return false
 	}
 	temp = f.Name()
-	started = time.Now()
 	err = json.NewEncoder(f).Encode(p)
-	pauseEvent("encode", started, err)
-	started = time.Now()
 	closeErr := f.Close()
-	pauseEvent("close", started, closeErr)
 	if err != nil || closeErr != nil || replacePause(temp, path) != nil {
 		return false
 	}
@@ -229,9 +186,7 @@ func savePause(failure *Problem, now time.Time, manualDelay int) bool {
 // Retry only the local replacement of a writable regular record. Keep
 // the original deadline and writer lock, and never remove the old file.
 func replacePause(from, path string) error {
-	started := time.Now()
 	err := os.Rename(from, path)
-	pauseEvent("rename", started, err)
 	for _, delay := range []time.Duration{5, 10, 20} {
 		if runtime.GOOS != "windows" || !errors.Is(err, os.ErrPermission) {
 			break
@@ -241,9 +196,7 @@ func replacePause(from, path string) error {
 			break
 		}
 		time.Sleep(delay * time.Millisecond)
-		started = time.Now()
 		err = os.Rename(from, path)
-		pauseEvent("retry", started, err)
 	}
 	return err
 }

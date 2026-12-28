@@ -1,7 +1,6 @@
 package desktop
 
 import (
-	"context"
 	"errors"
 	"os"
 	"time"
@@ -11,13 +10,15 @@ import (
 
 type pauseLock struct{ file *os.File }
 
+// A single atomic replacement on a busy Windows host can exceed 200 ms.
+// Only contenders for the local pause record wait; HTTP is never retried.
+const windowsPauseLockBudget = 1500 * time.Millisecond
+
 // Keep a single synchronous handle while contending for the same first byte
 // as older clients. Reopening the file on every poll can stall under I/O load.
 func acquirePauseLock(name string, exclusive bool) *pauseLock {
-	start := time.Now()
-	deadline := start.Add(pauseLockBudget)
+	deadline := time.Now().Add(windowsPauseLockBudget)
 	file, err := os.OpenFile(name, os.O_CREATE|os.O_RDWR, 0600)
-	pauseEvent("open", start, err)
 	if err != nil {
 		return nil
 	}
@@ -26,21 +27,15 @@ func acquirePauseLock(name string, exclusive bool) *pauseLock {
 		flags |= windows.LOCKFILE_EXCLUSIVE_LOCK
 	}
 	handle := windows.Handle(file.Fd())
-	start = time.Now()
 	for {
 		err = windows.LockFileEx(handle, flags, 0, 1, 0, &windows.Overlapped{})
 		if err == nil {
-			pauseEvent("acquire", start, nil)
 			return &pauseLock{file}
 		}
 		// Recheck once on waking, even if a busy host delayed the timer.
 		// Never wait again past the deadline or retry a file access error.
 		left := time.Until(deadline)
 		if err != windows.ERROR_LOCK_VIOLATION || left <= 0 {
-			if err == windows.ERROR_LOCK_VIOLATION {
-				err = context.DeadlineExceeded
-			}
-			pauseEvent("acquire", start, err)
 			_ = file.Close()
 			return nil
 		}

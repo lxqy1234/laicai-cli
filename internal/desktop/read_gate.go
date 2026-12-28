@@ -60,12 +60,6 @@ func readSlot(ctx context.Context, maxWait time.Duration) (release func(), waite
 	}()
 	// Don't unlink lock files: another process may already hold the inode.
 	delay := 4 * time.Millisecond
-	started := time.Now()
-	attempts := 0
-	defer func() {
-		pauseEvent("slot"+strconv.Itoa(os.Getpid()%maxReads), started, err)
-		pauseEvent("tries"+strconv.Itoa(attempts), started, nil)
-	}()
 	for {
 		if wait.Err() != nil {
 			return nil, waited, readWaitError(ctx)
@@ -79,7 +73,6 @@ func readSlot(ctx context.Context, maxWait time.Duration) (release func(), waite
 				return nil, waited, gateUnavailable
 			}
 			lock := flock.New(name)
-			attempts++
 			ok, e := lock.TryLock()
 			if e != nil {
 				return nil, waited, gateUnavailable
