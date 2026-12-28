@@ -127,3 +127,61 @@ func TestInterruptedMultiHostSwitch(t *testing.T) {
 		})
 	}
 }
+
+func TestFirstInstallRecoveryIsExplicitAndDoesNotReinstall(t *testing.T) {
+	l := home(t)
+	j := journal{ID: strings.Repeat("2", 24)}
+	entry := []byte("incomplete launcher")
+	digest := sha256.Sum256(entry)
+	j.Changes = []change{{Slot: "entry", Name: l.Name, After: tree{".": hex.EncodeToString(digest[:])}}}
+	write(t, l.stagePath(j.ID, 0), entry)
+	must(t, saveJSON(l.pending(), j))
+	must(t, l.switchOne(j, 0))
+	request := Request{Action: "install", Preview: true}
+	run := func() (Plan, error) { return l.run(t.Context(), request, nil, currentExe(t)) }
+	p, err := run()
+	must(t, err)
+	if p.Status != "recovery" || !exists(l.Entry) || !exists(l.pending()) {
+		t.Fatal("preview changed the unfinished transaction")
+	}
+	request.Preview, request.Confirm = false, confirm
+	if _, err = run(); !errors.Is(err, ErrInterrupted) || !exists(l.pending()) {
+		t.Fatal("ordinary install silently recovered a previous transaction")
+	}
+	request.Recover = true
+	request.Confirm = nil
+	if _, err = run(); !errors.Is(err, ErrConfirm) || !exists(l.pending()) {
+		t.Fatal("recovery skipped confirmation")
+	}
+	request.Confirm = confirm
+	p, err = run()
+	must(t, err)
+	if p.Status != "recovered" || exists(l.Entry) || exists(l.pending()) || exists(l.record()) {
+		t.Fatal("did not recover the initial empty installation")
+	}
+	if _, err = run(); !errors.Is(err, ErrNoRecovery) || exists(l.record()) || exists(l.Entry) {
+		t.Fatal("repeating a recovery triggered an install")
+	}
+}
+
+func TestRecoveryConfirmationDoesNotTransferToAnotherTransaction(t *testing.T) {
+	l := home(t)
+	must(t, os.MkdirAll(l.Base, 0700))
+	must(t, saveJSON(l.pending(), journal{ID: strings.Repeat("1", 24)}))
+	replacement := journal{ID: strings.Repeat("2", 24)}
+	req := Request{Action: "install", Recover: true, Confirm: func(Plan) bool {
+		// A second process finished the original recovery and started a new
+		// transaction while the first process was waiting for confirmation.
+		must(t, saveJSON(l.pending(), replacement))
+		return true
+	}}
+	_, err := l.run(t.Context(), req, nil, currentExe(t))
+	if !errors.Is(err, ErrBusy) {
+		t.Fatalf("replacement transaction was not protected: %v", err)
+	}
+	pending, err := l.readJournal()
+	must(t, err)
+	if pending.ID != replacement.ID || exists(l.record()) {
+		t.Fatal("the original confirmation changed a different transaction")
+	}
+}

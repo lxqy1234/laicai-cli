@@ -59,7 +59,8 @@ func TestSignedManifestPolicy(t *testing.T) {
 		"developer build":   func(m *Manifest) { m.Version = "2.0.0-dev.9" },
 		"missing bootstrap": func(m *Manifest) { m.Bootstrap = File{} },
 		"repeated target":   func(m *Manifest) { m.Artifacts = append(m.Artifacts, m.Artifacts[0]) },
-		"unverified arch":   func(m *Manifest) { m.Artifacts[0].Platform = "linux-amd64" },
+		"unverified arch":   func(m *Manifest) { m.Artifacts[0].Platform = "linux-arm64" },
+		"mixed channels":    func(m *Manifest) { m.Artifacts = append(m.Artifacts, Artifact{"linux-amd64", file}) },
 		"wrong platform":    func(m *Manifest) { m.Artifacts[0].Platform = "windows-amd64" },
 		"digest":            func(m *Manifest) { m.Artifacts[0].Program.SHA256 = "x" },
 		"missing program":   func(m *Manifest) { m.Artifacts[0].Program.Size = 0 },
@@ -69,6 +70,7 @@ func TestSignedManifestPolicy(t *testing.T) {
 		"sequence":          func(m *Manifest) { m.Sequence = 0 },
 		"path":              func(m *Manifest) { m.Version = "../../2.0.1" },
 		"disabled":          func(m *Manifest) { m.Blocked = append(m.Blocked, m.Version) },
+		"empty withdrawal":  func(m *Manifest) { m.Rollback, m.Blocked = true, []string{} },
 		"terminal control":  func(m *Manifest) { m.Notes = "\x1b[99m" },
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -93,6 +95,26 @@ func TestSignedManifestPolicy(t *testing.T) {
 	}
 	if offer.Check("2.0.3", "2.0.0", 2, file) == nil {
 		t.Fatal("unrelated client downgraded")
+	}
+	for _, targets := range [][]string{{"darwin-arm64", "darwin-amd64", "windows-amd64"}, {"linux-amd64"}} {
+		m := base()
+		m.Commit = strings.Repeat("b", 64)
+		m.Artifacts = nil
+		for i, platform := range targets {
+			m.Artifacts = append(m.Artifacts, Artifact{platform, File{int64(300 + i), file.SHA256}})
+		}
+		signed := sign(m)
+		for i, platform := range targets {
+			offer, err := signed.Verify(pub, platform, now)
+			if err != nil || offer.Target != m.Artifacts[i] {
+				t.Fatalf("wrong signed artifact for %s: %v", platform, err)
+			}
+		}
+		for _, platform := range []string{"windows-arm64", "linux-arm64"} {
+			if _, err := signed.Verify(pub, platform, now); !errors.Is(err, ErrPlatform) {
+				t.Fatalf("unexpected target %s: %v", platform, err)
+			}
+		}
 	}
 }
 

@@ -108,6 +108,7 @@ func (s Signed) Verify(pin ed25519.PublicKey, platform string, now time.Time) (O
 		!publicVersion(m.Version) || !version.Valid(m.SkillsVersion) ||
 		m.Protocol != version.Protocol || strings.TrimSpace(m.Notes) == "" || len(m.Notes) > 4096 ||
 		strings.IndexFunc(m.Notes, unicode.IsControl) >= 0 || m.Blocked == nil ||
+		m.Rollback && len(m.Blocked) == 0 ||
 		slices.Contains(m.Blocked, m.Version) || len(m.Artifacts) == 0 || len(m.Artifacts) > 3 {
 		return Offer{}, ErrInvalid
 	}
@@ -122,10 +123,9 @@ func (s Signed) Verify(pin ed25519.PublicKey, platform string, now time.Time) (O
 	}
 	seen := map[string]bool{}
 	var target Artifact
+	channel := bootstrap.ManifestName(m.Artifacts[0].Platform)
 	for _, a := range m.Artifacts {
-		switch a.Platform {
-		case "darwin-amd64", "darwin-arm64", "windows-amd64":
-		default:
+		if channel == "" || bootstrap.ManifestName(a.Platform) != channel {
 			return Offer{}, ErrInvalid
 		}
 		if seen[a.Platform] || !a.Program.Valid() {

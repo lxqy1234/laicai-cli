@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"sort"
 	"strings"
@@ -29,6 +30,7 @@ type Request struct {
 	Action                  string
 	Agents                  []string
 	Check, Preview, Migrate bool
+	Recover                 bool
 	Confirm                 func(Plan) bool
 }
 
@@ -280,11 +282,21 @@ func (l Layout) run(ctx context.Context, req Request, source Source, exe string)
 	if err != nil {
 		return Plan{}, err
 	}
+	if req.Recover && (req.Action != "install" || req.Check || req.Preview || req.Migrate || len(req.Agents) != 0) {
+		return Plan{}, ErrState
+	}
 	if exists(l.pending()) {
-		if req.Preview || req.Check || (req.Action != "skills repair" && req.Action != "install") {
+		p := Plan{OK: true, Status: "recovery", Entry: l.Entry, Version: s.Version}
+		if req.Action == "install" && req.Preview {
+			return p, nil
+		}
+		if req.Preview || req.Check || (req.Action != "skills repair" && !req.Recover) {
 			return Plan{}, ErrInterrupted
 		}
-		p := Plan{OK: true, Status: "recovery", Entry: l.Entry, Version: s.Version}
+		j, err := l.readJournal()
+		if err != nil {
+			return p, err
+		}
 		if req.Confirm == nil || !req.Confirm(p) {
 			return p, ErrConfirm
 		}
@@ -293,11 +305,23 @@ func (l Layout) run(ctx context.Context, req Request, source Source, exe string)
 			return p, err
 		}
 		defer unlock()
-		if err = l.recover(); err != nil {
+		if !exists(l.pending()) {
+			return p, ErrNoRecovery
+		}
+		current, err := l.readJournal()
+		if err != nil || current.ID != j.ID {
+			return p, ErrBusy
+		}
+		if err = l.finishJournal(current); err != nil {
 			return p, err
 		}
 		p.Status = "recovered"
 		return p, nil
+	}
+	// A concurrent repair may have completed after the user previewed it.
+	// Never treat permission to recover as permission for a fresh install.
+	if req.Recover {
+		return Plan{}, ErrNoRecovery
 	}
 	p, offer, err := l.plan(ctx, req, source, s, exe)
 	if err != nil || req.Preview || req.Check || p.Status == "current" {
@@ -351,7 +375,16 @@ func (l Layout) run(ctx context.Context, req Request, source Source, exe string)
 		if ok, e := lock.TryLock(); e != nil || !ok {
 			return p, ErrBusy
 		}
-		defer lock.Unlock()
+		if runtime.GOOS == "windows" {
+			// An open child prevents moving the whole legacy directory on
+			// Windows. Release our probe; any new holder blocks the rename.
+			// switchOne also checks contents before and after the move.
+			if lock.Unlock() != nil {
+				return p, ErrBusy
+			}
+		} else {
+			defer lock.Unlock()
+		}
 	}
 	next := State{j.ID, b.Environment, b.Version, b.SkillsVersion, b.Protocol, p.Sequence, file, s.Entry, map[string]destination{}}
 	changes, err = l.stage(j.ID, b, changes, &next, p.Hosts)
@@ -404,12 +437,7 @@ func (l Layout) prepare(ctx context.Context, work, exe string, source Source, of
 			return empty, zero, err
 		}
 	} else {
-		in, err := os.Open(exe)
-		if err != nil {
-			return empty, zero, ErrIO
-		}
-		defer in.Close()
-		if err = writeFile(path, in, 0600); err != nil {
+		if err := copyProgram(exe, path, 0600); err != nil {
 			return empty, zero, err
 		}
 	}
@@ -422,8 +450,11 @@ func (l Layout) prepare(ctx context.Context, work, exe string, source Source, of
 		return empty, zero, ErrIO
 	}
 	b, err := inspect(ctx, path)
+	// Normal upgrades must carry the exact signed sequence, just like npx.
+	// A higher-sequence withdrawal can re-use a previously signed binary.
+	// Same-version policy changes do not download a different binary.
 	if err != nil || b.Version != p.Version || b.SkillsVersion != p.SkillsVersion || b.Sequence > p.Sequence ||
-		download && b.Sequence == 0 {
+		download && (b.Sequence == 0 || !offer.Rollback && b.Sequence != p.Sequence) {
 		return empty, zero, ErrPackage
 	}
 	return b, file, nil
@@ -459,13 +490,8 @@ func (l Layout) stage(id string, b Bundle, changes []change, next *State, agents
 		}
 	} else {
 		stage := l.stagePath(id, len(changes))
-		in, err := os.Open(source)
-		if err != nil {
-			return nil, ErrIO
-		}
-		defer in.Close()
-		if writeFile(stage, in, 0700) != nil {
-			return nil, ErrIO
+		if err := copyProgram(source, stage, 0700); err != nil {
+			return nil, err
 		}
 		next.Entry = next.Program
 		changes = append(changes, change{Slot: "entry", Name: l.Name, After: tree{".": next.Entry.SHA256}})

@@ -12,6 +12,7 @@ type options struct {
 	online, replace, local bool
 	help, demo, dryRun     bool
 	check, yes, migrate    bool
+	deviceCode, recover    bool
 	format, agent          string
 	filters                bi.Filters
 }
@@ -68,7 +69,7 @@ func parse(args []string) (options, error) {
 		}
 		seen[key] = true
 		switch key {
-		case "--help", "--version", "--demo", "--dry-run", "--online", "--replace", "--local", "--check", "--yes", "--migrate":
+		case "--help", "--version", "--demo", "--dry-run", "--online", "--replace", "--local", "--check", "--yes", "--migrate", "--device-code", "--recover":
 			if hasValue {
 				return o, errors.New("开关选项不接受值")
 			}
@@ -99,6 +100,13 @@ func parse(args []string) (options, error) {
 	o.online, o.replace, o.local = seen["--online"], seen["--replace"], seen["--local"]
 	if o.online && o.command != "doctor" || o.replace && o.command != "auth login" || o.local && o.command != "auth logout" {
 		return o, errors.New("--online 仅用于 doctor，--replace 仅用于 auth login，--local 仅用于 auth logout")
+	}
+	o.deviceCode, o.recover = seen["--device-code"], seen["--recover"]
+	if o.deviceCode && o.command != "auth login" {
+		return o, errors.New("--device-code 仅用于 auth login，不接受配对码或网址")
+	}
+	if o.recover && (o.command != "install" || !seen["--yes"] || o.agent != "" || seen["--migrate"]) {
+		return o, errors.New("仅在上次安装中断时，经确认使用 install --recover --yes，不指定新的安装选项")
 	}
 	o.demo, o.dryRun = seen["--demo"], seen["--dry-run"]
 	o.check, o.yes, o.migrate = seen["--check"], seen["--yes"], seen["--migrate"]

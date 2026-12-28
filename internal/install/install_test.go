@@ -7,8 +7,10 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/gofrs/flock"
@@ -164,11 +166,21 @@ func TestNoOverwriteOrTraversal(t *testing.T) {
 				oldBundle(t, root, "Laicai-CLI", "4")
 				write(t, filepath.Join(root, "Laicai-CLI", "extra"), []byte("x"))
 			case "symlink":
-				if runtime.GOOS == "windows" {
-					t.Skip("requires privilege")
-				}
 				must(t, os.MkdirAll(root, 0700))
-				must(t, os.Symlink(t.TempDir(), filepath.Join(root, "laicai-shared")))
+				link := filepath.Join(root, "laicai-shared")
+				if runtime.GOOS == "windows" {
+					// A directory junction needs neither Developer Mode nor
+					// symlink privilege. Only fixed names reach cmd.exe.
+					must(t, os.Mkdir(filepath.Join(root, "other"), 0700))
+					cmd := exec.CommandContext(t.Context(), "cmd.exe", "/d", "/c", "mklink", "/J", "laicai-shared", "other")
+					cmd.Dir = root
+					must(t, cmd.Run())
+				} else {
+					must(t, os.Symlink(t.TempDir(), link))
+				}
+				if !errors.Is(l.checkDir(link), ErrConflict) {
+					t.Fatal("a linked installation target was treated as a directory")
+				}
 			case "entry":
 				write(t, l.Entry, []byte("unrelated"))
 			case "unmanaged":
@@ -206,12 +218,146 @@ func TestConcurrentInstallerAndLegacyLock(t *testing.T) {
 	if !ok || err != nil {
 		t.Fatal("test lock not held")
 	}
-	if err = apply(); err == nil || !exists(old) || exists(l.Entry) {
-		t.Fatal("moved busy 1.x")
+	if err = apply(); !errors.Is(err, ErrBusy) || !exists(old) || exists(l.Entry) {
+		t.Fatalf("busy 1.x was not preserved as busy: %v", err)
 	}
 	must(t, lock.Unlock())
+	must(t, apply())
+	if exists(old) || !exists(l.Entry) {
+		t.Fatal("did not migrate after the legacy writer released its lock")
+	}
+}
+
+func TestRacingInstallersCannotCommitTheSamePlanTwice(t *testing.T) {
+	l := home(t)
+	exe := currentExe(t)
+	// Both readers saw an empty installation before either writer took the lock.
+	wait := make(chan struct{})
+	ready := make(chan struct{}, 2)
+	results := make(chan error, 2)
+	req := Request{Action: "install", Agents: []string{"codex"}, Confirm: func(Plan) bool {
+		ready <- struct{}{}
+		<-wait
+		return true
+	}}
+	for range 2 {
+		go func() {
+			_, err := l.run(t.Context(), req, nil, exe)
+			results <- err
+		}()
+	}
+	for range 2 {
+		select {
+		case <-ready:
+		case err := <-results:
+			close(wait)
+			<-results
+			t.Fatalf("unexpected preflight failure: %v", err)
+		}
+	}
+	close(wait)
+	a, b := <-results, <-results
+	if !(a == nil && errors.Is(b, ErrBusy) || b == nil && errors.Is(a, ErrBusy)) {
+		t.Fatalf("wanted exactly one commit and one busy response: %v, %v", a, b)
+	}
+	s, err := l.load()
+	must(t, err)
+	if s.ID == "" || exists(l.pending()) || !programMatches(l.Entry, s.Entry) || !programMatches(l.program(s.Version), s.Program) {
+		t.Fatal("racing installers left a partial activation")
+	}
+}
+
+func TestUserPathRequirements(t *testing.T) {
+	l := home(t)
+	if !filepath.IsAbs(l.Entry) || !within(l.Home, l.Entry) || l.Roots["codex"].Dir != filepath.Join(os.Getenv("CODEX_HOME"), "skills") {
+		t.Fatal("ignored the custom user directory")
+	}
+	keys := []string{"HOME"}
+	if runtime.GOOS == "windows" {
+		keys = []string{"USERPROFILE", "LOCALAPPDATA"}
+	}
+	for _, key := range keys {
+		t.Run(key, func(t *testing.T) {
+			for _, invalid := range []string{"", "relative user dir"} {
+				t.Setenv(key, invalid)
+				if _, err := Locations(); !errors.Is(err, ErrState) || !strings.Contains(err.Error(), key) {
+					t.Fatalf("missing path guidance: %v", err)
+				}
+			}
+		})
+	}
 	if runtime.GOOS != "windows" {
-		must(t, apply())
+		t.Run("XDG_CONFIG_HOME", func(t *testing.T) {
+			// Switching Linux desktop or SSH profiles must not split the
+			// launcher, installation state or already managed agent list.
+			a := filepath.Join(l.Home, "配置 A")
+			b := filepath.Join(l.Home, "配置 B")
+			t.Setenv("XDG_CONFIG_HOME", a)
+			first, err := Locations()
+			must(t, err)
+			req := Request{Action: "install", Agents: []string{"codex"}, Confirm: confirm}
+			_, err = first.run(t.Context(), req, nil, currentExe(t))
+			must(t, err)
+			old, err := first.load()
+			must(t, err)
+			t.Setenv("XDG_CONFIG_HOME", b)
+			second, err := Locations()
+			must(t, err)
+			p, err := second.run(t.Context(), Request{Action: "install", Preview: true}, nil, currentExe(t))
+			must(t, err)
+			s, err := second.load()
+			must(t, err)
+			if second.Base != filepath.Join(l.Home, ".laicai") || second.Entry != filepath.Join(l.Home, ".local", "bin", l.Name) ||
+				first.record() != second.record() || s.ID != old.ID || s.ID == "" || p.Previous != old.Version ||
+				len(p.Hosts) != 1 || p.Hosts[0] != "codex" || exists(a) || exists(b) {
+				t.Fatal("changing XDG_CONFIG_HOME moved or split the managed installation")
+			}
+		})
+	}
+}
+
+// This exercises both Windows sharing-violation paths: after copying the
+// launcher, stage must move a new version or remove an already installed one.
+func TestLauncherCopyReleasesSourceBeforeMoveAndRemoval(t *testing.T) {
+	for _, reuse := range []bool{false, true} {
+		l := home(t)
+		id := strings.Repeat("3", 24)
+		source := filepath.Join(l.work(id), l.Name)
+		const sample = "inert program"
+		write(t, source, []byte(sample))
+		if reuse {
+			write(t, l.program(version.CLI), []byte(sample))
+		}
+		file, err := fileInfo(source, 1024)
+		must(t, err)
+		next := State{Program: file}
+		changes, err := l.stage(id, Bundle{Version: version.CLI}, nil, &next, nil)
+		must(t, err)
+		if exists(source) || !programMatches(l.stagePath(id, 0), file) || changes[0].Slot != "entry" ||
+			reuse && len(changes) != 1 || !reuse && (len(changes) != 2 || changes[1].Slot != "program") {
+			t.Fatal("staging did not finish after the launcher copy")
+		}
+	}
+}
+
+func TestRepeatInstallPreservesRunningFiles(t *testing.T) {
+	l := home(t)
+	req := Request{Action: "install", Agents: []string{"codex"}, Confirm: confirm}
+	_, err := l.run(t.Context(), req, nil, currentExe(t))
+	must(t, err)
+	for _, path := range []string{l.Entry, l.program(version.CLI)} {
+		file, err := os.Open(path)
+		must(t, err)
+		defer file.Close()
+		before, err := file.Stat()
+		must(t, err)
+		_, err = l.run(t.Context(), req, nil, currentExe(t))
+		must(t, err)
+		after, err := os.Stat(path)
+		must(t, err)
+		if !os.SameFile(before, after) || exists(l.pending()) {
+			t.Fatal("reinstall replaced an active executable")
+		}
 	}
 }
 

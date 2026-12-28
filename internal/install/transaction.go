@@ -44,7 +44,7 @@ func (l Layout) load() (State, error) {
 	}
 	if readJSON(l.record(), &s) != nil || !idPattern.MatchString(s.ID) || !version.Valid(s.Version) ||
 		!version.Valid(s.SkillsVersion) || (s.Environment != "dev" && s.Environment != "online") || s.Protocol != version.Protocol ||
-		s.Hosts == nil || s.Sequence < 0 || !s.Entry.Valid() || !s.Program.Valid() {
+		s.Hosts == nil || s.Sequence < 0 || s.Sequence > 2147483647 || !s.Entry.Valid() || !s.Program.Valid() {
 		return State{}, ErrState
 	}
 	for agent, d := range s.Hosts {
@@ -140,7 +140,13 @@ func matches(path string, t tree) bool {
 }
 
 func move(src, dst string) error {
-	if exists(dst) || os.Rename(src, dst) != nil {
+	if exists(dst) {
+		return ErrConflict
+	}
+	if err := os.Rename(src, dst); err != nil {
+		if fileBusy(err) {
+			return ErrBusy
+		}
 		return ErrIO
 	}
 	syncDir(filepath.Dir(src))
@@ -222,14 +228,32 @@ func (l Layout) restoreOne(j journal, i int) error {
 	return nil
 }
 
+func (l Layout) readJournal() (journal, error) {
+	var j journal
+	if readJSON(l.pending(), &j) != nil || !idPattern.MatchString(j.ID) ||
+		j.Previous != "" && !idPattern.MatchString(j.Previous) || l.checkDir(l.work(j.ID)) != nil {
+		return journal{}, ErrState
+	}
+	for _, c := range j.Changes {
+		if _, err := l.target(c); err != nil {
+			return journal{}, err
+		}
+	}
+	return j, nil
+}
+
 func (l Layout) recover() error {
 	if !exists(l.pending()) {
 		return nil
 	}
-	var j journal
-	if readJSON(l.pending(), &j) != nil || !idPattern.MatchString(j.ID) || l.checkDir(l.work(j.ID)) != nil {
-		return ErrState
+	j, err := l.readJournal()
+	if err != nil {
+		return err
 	}
+	return l.finishJournal(j)
+}
+
+func (l Layout) finishJournal(j journal) error {
 	state, err := l.load()
 	if err != nil {
 		return err

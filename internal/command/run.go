@@ -128,7 +128,11 @@ func RunContext(ctx context.Context, args []string, out, errOut io.Writer) int {
 		case "auth status":
 			s, err = client.Status()
 		case "auth login":
-			s, err = client.Login(ctx, o.replace, errOut)
+			if o.deviceCode {
+				s, err = client.LoginDevice(ctx, o.replace, errOut)
+			} else {
+				s, err = client.Login(ctx, o.replace, errOut)
+			}
 		case "auth logout":
 			s, err = client.Logout(ctx, o.local)
 		}
@@ -143,7 +147,7 @@ func RunContext(ctx context.Context, args []string, out, errOut io.Writer) int {
 func report(w io.Writer, err error) int {
 	var problem *desktop.Problem
 	if errors.As(err, &problem) {
-		return fail(w, problem.Exit, problem.Code, problem.Message)
+		return failure(w, problem.Exit, problem.Code, problem.Message, problem.Recovery)
 	}
 	switch err {
 	case bi.ErrScope:
@@ -243,6 +247,15 @@ func overviewOutput(info provenance, result bi.Result) queryOutput {
 }
 
 func fail(w io.Writer, exit int, code, message string) int {
-	_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": map[string]string{"code": code, "message": message}})
+	return failure(w, exit, code, message, nil)
+}
+
+func failure(w io.Writer, exit int, code, message string, recovery *desktop.Recovery) int {
+	// Keep error.code and error.message string-only for existing consumers.
+	reply := map[string]any{"ok": false, "error": map[string]string{"code": code, "message": message}}
+	if recovery != nil {
+		reply["recovery"] = recovery
+	}
+	_ = json.NewEncoder(w).Encode(reply)
 	return exit
 }

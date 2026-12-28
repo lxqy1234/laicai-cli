@@ -11,11 +11,10 @@ import (
 	"github.com/lxqy1234/laicai-cli/internal/bi"
 	"github.com/lxqy1234/laicai-cli/internal/desktop"
 	"github.com/lxqy1234/laicai-cli/internal/version"
-	"github.com/zalando/go-keyring"
 )
 
 func TestMain(m *testing.M) {
-	keyring.MockInit()
+	desktop.MockKeyring()
 	os.Exit(m.Run())
 }
 
@@ -72,6 +71,10 @@ func TestHelpIsOffline(t *testing.T) {
 	for _, cmd := range []string{"", "doctor", "auth", "auth status", "auth login", "auth logout", "whoami", "operations", "operations +overview", "query", "query realtime", "schema", "schema realtime", "skills", "skills list", "install", "update", "skills install", "skills repair"} {
 		t.Run(cmd, func(t *testing.T) {
 			text := runOK(t, append(strings.Fields(cmd), "--help")...)
+			if (cmd == "" || cmd == "install") && (!strings.Contains(text, "npx") ||
+				!strings.Contains(text, "laicai-cli/blob/main/INSTALL.md") || strings.Contains(text, "laicai-cli install [")) {
+				t.Fatal("first install must start from the npx guide")
+			}
 			if !strings.Contains(text, "laicai-cli") {
 				t.Fatal(text)
 			}
@@ -125,7 +128,7 @@ func TestSchemaAndTableOutputs(t *testing.T) {
 		"schema --demo":                 {"虚构", "示例区域", "realtime", "storeIds", data.Scope.AllowedStoreIDs[0]},
 		"schema --dry-run":              {"未发送", "GET /openapi/ai-share/schema"},
 		"operations +overview --demo":   {"离线样例", "范围汇总", "252000", "—", "540"},
-		"query realtime --dry-run":      {"GET /openapi/ai-share/query?dataset=realtime", "1.4.0", "X-BI-CLI-Desktop-Version: " + version.CLI},
+		"query realtime --dry-run":      {"GET /openapi/ai-share/query?dataset=realtime", "1.4.0", "X-BI-CLI-Desktop-Version: " + version.CLI, "X-BI-CLI-Policy: v1"},
 		"skills list --agent workbuddy": {"laicai-shared", "workbuddy", "未执行安装"},
 		"doctor":                        {"PATH", "协议", "离线"},
 		"auth status":                   {"未连接", "未配置"},
@@ -221,6 +224,14 @@ func TestNoImplicitSamplesOrUntrustedOutput(t *testing.T) {
 		{"auth login", 3, "SIGNER_NOT_CONFIGURED"},
 		{"auth login --local", 2, "INVALID_ARGUMENT"},
 		{"auth logout --replace", 2, "INVALID_ARGUMENT"},
+		{"auth login --device-code", 3, "SIGNER_NOT_CONFIGURED"},
+		{"auth login --device-code --replace", 3, "SIGNER_NOT_CONFIGURED"},
+		{"auth login --device-code=invalid", 2, "INVALID_ARGUMENT"},
+		{"auth logout --device-code", 2, "INVALID_ARGUMENT"},
+		{"install --recover", 2, "INVALID_ARGUMENT"},
+		{"install --recover --yes --agent codex", 2, "INVALID_ARGUMENT"},
+		{"install --recover --yes --migrate", 2, "INVALID_ARGUMENT"},
+		{"update --recover --yes", 2, "INVALID_ARGUMENT"},
 		{"schema --online", 2, "INVALID_ARGUMENT"},
 		{"query realtime --demo --month 2027-01", 5, "DEMO_WINDOW_UNAVAILABLE"},
 		{"query realtime --demo --store-ids 00000000-0000-4000-8000-000000000001,00000000-0000-4000-8000-000000000009", 4, "SCOPE_FORBIDDEN"},
@@ -313,5 +324,28 @@ func TestLocalStateIsReadOnlyAndIndependentOfV1(t *testing.T) {
 	items, err := os.ReadDir(filepath.Join(home, ".workbuddy", "skills"))
 	if err != nil || len(items) != 1 || items[0].Name() != "laicai-bi" {
 		t.Fatal("modified host directory")
+	}
+}
+
+func TestFailurePreservesStringErrorAndReportsSeparateRecovery(t *testing.T) {
+	var out bytes.Buffer
+	p := &desktop.Problem{Exit: 6, Code: "RATE_LIMITED", Message: "请等待",
+		Recovery: &desktop.Recovery{HTTPStatus: 429, Action: "wait", RetryAfterSeconds: 17, Local: true}}
+	if got := report(&out, p); got != 6 {
+		t.Fatalf("exit %d", got)
+	}
+	var response struct {
+		OK       bool
+		Error    map[string]string
+		Recovery desktop.Recovery
+	}
+	if err := json.Unmarshal(out.Bytes(), &response); err != nil || response.OK || response.Error["code"] != p.Code ||
+		response.Error["message"] != p.Message || response.Recovery != *p.Recovery {
+		t.Fatalf("bad response: %s", out.String())
+	}
+	out.Reset()
+	fail(&out, 2, "INVALID_ARGUMENT", "检查参数")
+	if strings.Contains(out.String(), "recovery") {
+		t.Fatal("unrelated error shape changed")
 	}
 }

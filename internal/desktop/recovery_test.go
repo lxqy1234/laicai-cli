@@ -71,6 +71,7 @@ func TestVaultSeparatesGatewayAndSupportsExplicitLocalReset(t *testing.T) {
 	c := clientForTest(t, func(http.ResponseWriter, *http.Request) { t.Error("unexpected request") })
 	ctx := context.Background()
 	login := testLogin()
+	login.DeviceAudit, login.DeviceKey = "v2", testDeviceKey(t)
 	for _, slot := range []string{pending, current} {
 		if slot == current {
 			login.Activation = ""
@@ -79,11 +80,13 @@ func TestVaultSeparatesGatewayAndSupportsExplicitLocalReset(t *testing.T) {
 			t.Fatal(err)
 		}
 		user, err := keyring.Get(service, slot)
-		if err != nil || strings.Contains(user, login.Gateway) || !strings.Contains(user, login.Token) {
+		if err != nil || strings.Contains(user, login.Gateway) || !strings.Contains(user, login.Token) ||
+			!strings.Contains(user, login.DeviceKey) {
 			t.Fatal("invalid personal slot")
 		}
 		key, err := keyring.Get(service, slot+".gateway")
-		if err != nil || !strings.Contains(key, login.Gateway) || strings.Contains(key, login.Token) {
+		if err != nil || !strings.Contains(key, login.Gateway) || strings.Contains(key, login.Token) ||
+			strings.Contains(key, login.DeviceKey) {
 			t.Fatal("invalid gateway slot")
 		}
 	}
@@ -102,6 +105,33 @@ func TestVaultSeparatesGatewayAndSupportsExplicitLocalReset(t *testing.T) {
 			t.Fatal("session item retained")
 		}
 	}
+}
+
+func TestSerializedGatewayFitsWindowsCredentialLimit(t *testing.T) {
+	// The system vault uses UTF-8 JSON. Exercise all printable bytes that
+	// JSON encoders may expand, at the maximum supported key length.
+	const maxBlob = 2560
+	keyring.MockInit()
+	defer keyring.MockInit()
+	v := systemVault{}
+	var sizes []int
+	for _, ch := range []string{"&", "<", ">", "\"", "\\"} {
+		login := testLogin()
+		login.Gateway = strings.Repeat(ch, 1024)
+		if err := v.save(pending, &login); err != nil {
+			t.Fatal(err)
+		}
+		key, err := keyring.Get(service, pending+".gateway")
+		if err != nil || len(key) > maxBlob {
+			t.Fatalf("gateway item: %d bytes; Windows limit: %d", len(key), maxBlob)
+		}
+		sizes = append(sizes, len(key))
+		loaded, err := v.load(pending)
+		if err != nil || loaded == nil || loaded.Gateway != login.Gateway || loaded.Account != login.Account {
+			t.Fatal("gateway or account did not round-trip")
+		}
+	}
+	t.Logf("gateway item sizes: %v bytes", sizes)
 }
 
 func TestOnlineDiagnosisDoesNotConflateGatewayAndUserAccess(t *testing.T) {
@@ -207,5 +237,35 @@ func TestInterruptedReceiverAndCredentialRoutes(t *testing.T) {
 	s, err = c.Status()
 	if err != nil || s.Status != "expired" {
 		t.Fatal("local expiry not reflected")
+	}
+}
+
+func TestLogoutReportsWhetherRevocationWasConfirmed(t *testing.T) {
+	var calls atomic.Int32
+	c := clientForTest(t, func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		if r.URL.Path != "/openapi/ai-share/revoke" {
+			t.Error("unexpected logout request")
+		}
+		fmt.Fprint(w, `{"ok":true,"revoked":true}`)
+	})
+	for _, step := range []struct{ stored, local, confirmed bool }{
+		{false, false, false}, {true, true, false}, {true, false, true}, {false, false, false},
+	} {
+		if step.stored {
+			login := testLogin()
+			login.Activation = ""
+			if err := c.store.save(current, &login); err != nil {
+				t.Fatal(err)
+			}
+		}
+		status, err := c.Logout(t.Context(), step.local)
+		if err != nil || status.RevocationConfirmed == nil || *status.RevocationConfirmed != step.confirmed ||
+			strings.Contains(status.Notice, "未向服务端确认") == step.confirmed {
+			t.Fatal("server confirmation misreported", err)
+		}
+	}
+	if calls.Load() != 1 {
+		t.Error("an empty or local-only logout made a remote request")
 	}
 }

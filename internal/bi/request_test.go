@@ -20,7 +20,7 @@ func TestWireContract(t *testing.T) {
 		t.Fatalf("unexpected schema request: %+v", schema)
 	}
 	headers := map[string]string{"X-BI-CLI-Client": "laicai-cli", "X-BI-CLI-Version": "1.4.0",
-		"X-BI-CLI-Desktop-Version": version.CLI}
+		"X-BI-CLI-Desktop-Version": version.CLI, "X-BI-CLI-Policy": "v1"}
 	if !maps.Equal(schema.Headers, headers) {
 		t.Fatal(schema.Headers)
 	}

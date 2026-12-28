@@ -22,11 +22,12 @@ import (
 
 var (
 	ErrConflict    = errors.New("目录已有自建文件、链接或本地改动，请先保留并移出冲突项")
-	ErrState       = errors.New("安装记录或程序路径异常，请用原安装包检查；不会接管陌生文件")
+	ErrState       = errors.New("安装记录或路径异常。请按 GitHub 安装指南用 npx 预检，不会覆盖其他文件。")
 	ErrIO          = errors.New("无法完成写入，请检查权限、可用空间、跨卷目录和文件占用")
-	ErrBusy        = errors.New("已有安装或更新在进行，请等待完成")
-	ErrUnmanaged   = errors.New("请先按 GitHub Releases 的说明安装，再通过已安装的 laicai-cli 运行此命令")
-	ErrInterrupted = errors.New("上次安装中断，请运行 laicai-cli skills repair 或重新打开安装包以恢复")
+	ErrBusy        = errors.New("安装或更新正在进行，或相关文件被占用。请等操作结束后再试。")
+	ErrUnmanaged   = errors.New("请先按 GitHub 安装指南用 npx 安装，再通过已安装的 laicai-cli 运行此命令")
+	ErrInterrupted = errors.New("上次安装中断。请运行 laicai-cli skills repair，或按安装指南在原 npx 包地址后仅加 --recover 恢复，完成后重新预检。")
+	ErrNoRecovery  = errors.New("没有待恢复的安装事务，未执行安装。请重新预检。")
 )
 
 type Layout struct {
@@ -37,16 +38,18 @@ type Layout struct {
 func Locations() (Layout, error) {
 	home, err := os.UserHomeDir()
 	if err != nil || !filepath.IsAbs(home) {
-		return Layout{}, ErrState
+		if runtime.GOOS == "windows" {
+			return Layout{}, fmt.Errorf("%w USERPROFILE 应为当前用户的绝对目录。", ErrState)
+		}
+		return Layout{}, fmt.Errorf("%w HOME 应为当前用户的绝对目录。", ErrState)
 	}
-	l := Layout{Home: home, Base: filepath.Join(home, ".laicai"), Bin: filepath.Join(home, ".local", "bin"),
+	base, err := host.InstallBase()
+	if err != nil {
+		return Layout{}, fmt.Errorf("%w LOCALAPPDATA 应为当前用户的绝对目录。", ErrState)
+	}
+	l := Layout{Home: home, Base: base, Bin: filepath.Join(home, ".local", "bin"),
 		Name: "laicai-cli", Roots: map[string]host.Root{}}
 	if runtime.GOOS == "windows" {
-		local := os.Getenv("LOCALAPPDATA")
-		if !filepath.IsAbs(local) {
-			return Layout{}, ErrState
-		}
-		l.Base = filepath.Join(local, "Laicai")
 		l.Bin = filepath.Join(l.Base, "bin")
 		l.Name += ".exe"
 	}
@@ -97,12 +100,18 @@ func fileInfo(path string, max int64) (release.File, error) {
 		return release.File{}, ErrConflict
 	}
 	f, err := os.Open(path)
+	if fileBusy(err) {
+		return release.File{}, ErrBusy
+	}
 	if err != nil {
 		return release.File{}, ErrIO
 	}
 	defer f.Close()
 	sum := sha256.New()
 	n, err := io.Copy(sum, io.LimitReader(f, max+1))
+	if fileBusy(err) {
+		return release.File{}, ErrBusy
+	}
 	if err != nil || n != fi.Size() {
 		return release.File{}, ErrIO
 	}
@@ -119,6 +128,20 @@ func writeFile(path string, r io.Reader, mode os.FileMode) error {
 		err = f.Sync()
 	}
 	if ce := f.Close(); err != nil || ce != nil {
+		return ErrIO
+	}
+	return nil
+}
+
+// Windows cannot rename or remove the source while this handle is open.
+// End its lifetime here, not at the end of the surrounding transaction.
+func copyProgram(src, dst string, mode os.FileMode) error {
+	in, err := os.Open(src)
+	if err != nil {
+		return ErrIO
+	}
+	writeErr := writeFile(dst, in, mode)
+	if closeErr := in.Close(); writeErr != nil || closeErr != nil {
 		return ErrIO
 	}
 	return nil
@@ -263,10 +286,16 @@ func legacy(dir string) (tree, string, error) {
 	var lockDigest string
 	if exists(lock) {
 		f, err := fileInfo(lock, 128)
+		if errors.Is(err, ErrBusy) {
+			return nil, "", ErrBusy
+		}
 		if err != nil {
 			return nil, "", conflict
 		}
 		data, err := os.ReadFile(lock)
+		if fileBusy(err) {
+			return nil, "", ErrBusy
+		}
 		if err != nil || len(data) > 0 && !lockFormat.Match(data) {
 			return nil, "", conflict
 		}

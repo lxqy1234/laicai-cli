@@ -1,6 +1,6 @@
 {
   "name": "laicai-install",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "来菜 CLI 的 GitHub Release 安装入口",
   "private": true,
   "bin": {
@@ -12,6 +12,12 @@
   ],
   "engines": {
     "node": ">=18.17"
+  },
+  "laicaiPlatforms": {
+    "darwin-arm64": { "platform": "darwin-arm64", "manifest": "manifest" },
+    "darwin-x64": { "platform": "darwin-amd64", "manifest": "manifest" },
+    "win32-x64": { "platform": "windows-amd64", "manifest": "manifest" },
+    "linux-x64": { "platform": "linux-amd64", "manifest": "manifest-linux" }
   },
   "repository": {
     "type": "git",

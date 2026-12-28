@@ -16,8 +16,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/zalando/go-keyring"
 	"github.com/lxqy1234/laicai-cli/internal/bi"
+	"github.com/zalando/go-keyring"
 )
 
 func TestMain(m *testing.M) {

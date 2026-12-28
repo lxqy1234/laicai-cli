@@ -1,0 +1,383 @@
+package desktop
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/lxqy1234/laicai-cli/internal/bi"
+)
+
+func saveTestReader(t *testing.T, c *Client) {
+	t.Helper()
+	login := testLogin()
+	login.Activation = ""
+	if err := c.store.save(current, &login); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func isolatedReadHome(t *testing.T) {
+	t.Helper()
+	dir := t.TempDir()
+	for _, k := range []string{"HOME", "LOCALAPPDATA", "XDG_CACHE_HOME"} {
+		t.Setenv(k, dir)
+	}
+}
+
+// Ten fresh OS processes sharing just one synthetic user's cache, not a
+// shared Go semaphore. Hold the first four at query after all four catalogs.
+func TestConcurrentReadProcesses(t *testing.T) {
+	if url := os.Getenv("LAICAI_TEST_GATE_URL"); url != "" {
+		if !regexp.MustCompile(`^http://127\.0\.0\.1:[0-9]+$`).MatchString(url) {
+			t.Fatal("loopback fixture required")
+		}
+		c := New()
+		c.server = fixedGateway(url)
+		saveTestReader(t, c)
+		q, _ := bi.Overview(bi.Filters{Month: "2026-11"})
+		_, err := c.Overview(context.Background(), q)
+		want := os.Getenv("LAICAI_TEST_GATE_CODE")
+		if want == "OK" {
+			if err != nil {
+				t.Fatal(err)
+			}
+			return
+		}
+		assertProblem(t, err, want)
+		if p, ok := err.(*Problem); ok && p.Recovery != nil && p.Recovery.Local {
+			fmt.Println("stopped locally")
+		}
+		return
+	}
+	for _, tc := range []struct {
+		status int
+		want   string
+	}{
+		{200, "OK"}, {402, "PAYMENT_REQUIRED"}, {429, "RATE_LIMITED"}, {503, "BI_QUERY_BUSY"},
+	} {
+		t.Run(tc.want, func(t *testing.T) {
+			isolatedReadHome(t)
+			const total = 10
+			var schemas, queries, active, peak atomic.Int32
+			entered := make(chan struct{}, total)
+			barrier := make(chan struct{})
+			resume := sync.OnceFunc(func() { close(barrier) })
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/openapi/ai-share/schema" {
+					if r.Header.Get("X-BI-CLI-Preflight") != "realtime" || r.URL.RawQuery != "" {
+						t.Error("wrong projection")
+					}
+					schemas.Add(1)
+					n := active.Add(1)
+					for old := peak.Load(); n > old && !peak.CompareAndSwap(old, n); old = peak.Load() {
+					}
+					sendCatalog(w)
+					return
+				}
+				if r.URL.Path != "/openapi/ai-share/query" || r.Header.Get("X-BI-CLI-Preflight") != "" {
+					t.Error("unexpected query")
+					w.WriteHeader(400)
+					return
+				}
+				defer active.Add(-1)
+				queries.Add(1)
+				entered <- struct{}{}
+				<-barrier
+				if tc.status != 200 {
+					w.Header().Set("Retry-After", "30")
+					w.WriteHeader(tc.status)
+					fmt.Fprintf(w, `{"error":{"code":"%s"}}`, tc.want)
+					return
+				}
+				fmt.Fprint(w, `{"ok":true,"schemaVersion":"1.0","dataset":"realtime","filters":{"month":"2026-11","storeIds":["10000000-0000-4000-8000-000000000002"]},"rowCount":0,"rows":[],"summary":{}}`)
+			}))
+			defer srv.Close()
+			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			defer cancel()
+			defer resume()
+			cmds := make([]*exec.Cmd, total)
+			output := make([]bytes.Buffer, total)
+			for i := range cmds {
+				cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestConcurrentReadProcesses$")
+				cmd.Env = append(os.Environ(), "LAICAI_TEST_GATE_URL="+srv.URL, "LAICAI_TEST_GATE_CODE="+tc.want)
+				cmd.Stdout, cmd.Stderr = &output[i], &output[i]
+				if err := cmd.Start(); err != nil {
+					t.Fatal(err)
+				}
+				cmds[i] = cmd
+			}
+			for i := 0; i < maxReads; i++ {
+				select {
+				case <-entered:
+				case <-ctx.Done():
+					t.Fatal("four query slots did not fill")
+				}
+			}
+			// Even a parent with a completely empty Go semaphore is held back.
+			release, waited, err := readSlot(ctx, 75*time.Millisecond)
+			if release != nil {
+				release()
+				t.Fatal("fifth process escaped gate")
+			}
+			assertProblem(t, err, "READ_QUEUE_FULL")
+			if !waited || err.(*Problem).Recovery.HTTPStatus != 0 || !err.(*Problem).Recovery.Local {
+				t.Fatal("incorrect local attribution")
+			}
+			resume()
+			local := 0
+			for i, cmd := range cmds {
+				if err := cmd.Wait(); err != nil {
+					t.Errorf("child %d: %v %s", i, err, output[i].String())
+				}
+				if strings.Contains(output[i].String(), "stopped locally") {
+					local++
+				}
+			}
+			want := int32(total)
+			if tc.status != 200 {
+				want = maxReads
+			}
+			t.Logf("offered=%d schema=%d query=%d peak=%d local=%d", total, schemas.Load(), queries.Load(), peak.Load(), local)
+			if peak.Load() != maxReads || active.Load() != 0 || schemas.Load() != want || queries.Load() != want || local != total-int(want) {
+				t.Fatal("wrong admission, repeated request or missed pause")
+			}
+			for i := 0; i < maxReads; i++ {
+				info, err := os.Stat(pausePath() + ".slot-" + strconv.Itoa(i))
+				if err != nil || info.Size() != 0 {
+					t.Fatal("slot contains data")
+				}
+			}
+		})
+	}
+}
+
+func TestReadGateRecoversAfterInterruptedProcess(t *testing.T) {
+	if os.Getenv("LAICAI_TEST_GATE_CRASH") == "1" {
+		for i := 0; i < maxReads; i++ {
+			if _, _, err := readSlot(context.Background(), time.Second); err != nil {
+				t.Fatal(err)
+			}
+		}
+		os.Exit(27) // Deliberately skip unlock in this subprocess only.
+	}
+	isolatedReadHome(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestReadGateRecoversAfterInterruptedProcess$")
+	cmd.Env = append(os.Environ(), "LAICAI_TEST_GATE_CRASH=1")
+	if err := cmd.Run(); err == nil || cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != 27 {
+		t.Fatal("interruption fixture failed")
+	}
+	for i := 0; i < maxReads; i++ {
+		unlock, _, err := readSlot(ctx, 200*time.Millisecond)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer unlock()
+	}
+}
+
+func TestReadAdmissionFailuresAreLocal(t *testing.T) {
+	c := clientForTest(t, func(http.ResponseWriter, *http.Request) { t.Error("unexpected HTTP") })
+	saveTestReader(t, c)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err := c.Schema(ctx)
+	assertProblem(t, err, "REQUEST_CANCELLED")
+	ctx, cancel = context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer cancel()
+	_, err = c.Schema(ctx)
+	assertProblem(t, err, "READ_TIMEOUT")
+	if err := os.MkdirAll(filepath.Dir(pausePath()), 0700); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < maxReads; i++ {
+		if err := os.Mkdir(pausePath()+".slot-"+strconv.Itoa(i), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, err = c.Schema(context.Background())
+	assertProblem(t, err, "READ_GATE_UNAVAILABLE")
+	if len(processReads) != 0 {
+		t.Fatal("slot leak")
+	}
+}
+
+func TestFullCatalogAndOverviewCompatibility(t *testing.T) {
+	var requests atomic.Int32
+	c := clientForTest(t, func(w http.ResponseWriter, r *http.Request) {
+		i := requests.Add(1)
+		if r.URL.Path != "/openapi/ai-share/schema" || r.URL.RawQuery != "" {
+			t.Error("unexpected request")
+			w.WriteHeader(400)
+			return
+		}
+		project := r.Header.Get("X-BI-CLI-Preflight")
+		if (i <= 2 && project != "") || (i > 2 && project != "realtime") {
+			t.Error("unexpected header")
+		}
+		// The old server ignores the hint. If access disappears on a later
+		// request, never reuse the previous catalog and never send a query.
+		if i == 4 {
+			fmt.Fprint(w, `{"ok":true,"schemaVersion":"1.0","roleName":"店长","datasets":[{"dataset":"dishes"}],"scope":{"allowedStoreIds":[],"storeCount":0}}`)
+			return
+		}
+		fmt.Fprint(w, `{"ok":true,"schemaVersion":"1.0","roleName":"店长","datasets":[{"dataset":"dishes"},{"dataset":"realtime","allowedParams":["month","storeIds"]}],"scope":{"allowedStoreIds":["10000000-0000-4000-8000-000000000002"],"storeCount":1}}`)
+	})
+	saveTestReader(t, c)
+	ctx := context.Background()
+	if cat, err := c.Schema(ctx); err != nil || len(cat.Datasets) != 2 {
+		t.Fatal("explicit schema lost data")
+	}
+	if id, err := c.WhoAmI(ctx, false); err != nil || id.DatasetCount != 2 {
+		t.Fatal("identity lost data")
+	}
+	req, _ := bi.Overview(bi.Filters{Month: "2026-11", StoreIDs: "10000000-0000-4000-8000-000000000099"})
+	if _, err := c.Overview(ctx, req); err != bi.ErrScope {
+		t.Fatal("full catalog scope bypassed")
+	}
+	if _, err := c.Overview(ctx, req); err != bi.ErrDataset || requests.Load() != 4 {
+		t.Fatal("reused prior permission")
+	}
+}
+
+func TestDiagnosticPressureStopsNextRead(t *testing.T) {
+	for _, status := range []int{200, 402, 429, 503} {
+		t.Run(strconv.Itoa(status), func(t *testing.T) {
+			var n atomic.Int32
+			c := clientForTest(t, func(w http.ResponseWriter, r *http.Request) {
+				n.Add(1)
+				if r.URL.Path != "/openapi/ai-share/ping" || r.Header.Get("X-BI-CLI-Preflight") != "" || r.Header.Get("X-BI-Share-Token") != "" {
+					t.Error("unexpected catalog request or token in ping")
+				}
+				w.Header().Set("Retry-After", "90")
+				w.WriteHeader(status)
+				if status == 200 {
+					rememberPause(newProblem(6, "RATE_LIMITED", "limit").withRecovery(429, "wait", 90), time.Now())
+					fmt.Fprint(w, `{"ok":true,"enabled":true}`)
+				}
+			})
+			saveTestReader(t, c)
+			_, err := c.WhoAmI(context.Background(), true)
+			code := map[int]string{200: "RATE_LIMITED", 402: "PAYMENT_REQUIRED", 429: "RATE_LIMITED", 503: "BI_UNAVAILABLE"}[status]
+			assertProblem(t, err, code)
+			_, err = c.Schema(context.Background())
+			assertProblem(t, err, code)
+			if n.Load() != 1 || !err.(*Problem).Recovery.Local || pausedRead(time.Now().Add(85*time.Second)) == nil {
+				t.Fatal("missed shared hold")
+			}
+		})
+	}
+}
+
+func TestConcurrentManualPauseTakesPriority(t *testing.T) {
+	for _, manualFirst := range []bool{true, false} {
+		isolatedReadHome(t)
+		now := time.Now()
+		manual := newProblem(6, "PAYMENT_REQUIRED", "manual").withRecovery(402, "contact_admin", 0)
+		wait := newProblem(6, "RATE_LIMITED", "limit").withRecovery(429, "wait", 90)
+		if manualFirst {
+			rememberPause(manual, now)
+			rememberPause(wait, now)
+		} else {
+			rememberPause(wait, now)
+			rememberPause(manual, now)
+		}
+		p := pausedRead(now.Add(85 * time.Second))
+		if p == nil || p.Code != "PAYMENT_REQUIRED" || p.Recovery.Action != "contact_admin" || pausedRead(now.Add(91*time.Second)) != nil {
+			t.Fatal("lost manual advice or deadline")
+		}
+	}
+}
+
+// A blocked command must neither use an expired credential nor silently switch
+// to the next user. The first vault load is private to the arriving command.
+type watchedReadVault struct {
+	systemVault
+	loaded chan struct{}
+	once   sync.Once
+}
+
+func (v *watchedReadVault) load(slot string) (*credential, error) {
+	a, err := v.systemVault.load(slot)
+	if slot == current {
+		v.once.Do(func() { close(v.loaded) })
+	}
+	return a, err
+}
+
+func TestQueuedReadRechecksLoginAndCooldown(t *testing.T) {
+	for _, code := range []string{"AUTH_CHANGED", "SHARE_EXPIRED", "LOGIN_REQUIRED", "RATE_LIMITED"} {
+		t.Run(code, func(t *testing.T) {
+			c := clientForTest(t, func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != "/openapi/ai-share/revoke" {
+					t.Error("queued read sent stale credentials")
+				}
+				fmt.Fprint(w, `{"ok":true,"revoked":true}`)
+			})
+			saveTestReader(t, c)
+			store := &watchedReadVault{loaded: make(chan struct{})}
+			c.store = store
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			var openSlot func()
+			for i := 0; i < maxReads; i++ {
+				release, _, err := readSlot(ctx, time.Second)
+				if err != nil {
+					t.Fatal(err)
+				}
+				openSlot = sync.OnceFunc(release)
+				defer openSlot()
+			}
+			errs := make(chan error, 1)
+			go func() { _, err := c.Schema(ctx); errs <- err }()
+			select {
+			case <-store.loaded:
+			case <-ctx.Done():
+				t.Fatal("first load timed out")
+			}
+			// Hold all four slots through the first local admission check.
+			<-time.After(30 * time.Millisecond)
+			switch code {
+			case "LOGIN_REQUIRED":
+				if _, err := c.Logout(ctx, false); err != nil {
+					t.Fatal(err)
+				}
+			case "RATE_LIMITED":
+				rememberPause(newProblem(6, code, "limit").withRecovery(429, "wait", 30), time.Now())
+			default:
+				changed := testLogin()
+				changed.Activation = ""
+				if code == "SHARE_EXPIRED" {
+					changed.ExpiresAt = time.Now().Add(-time.Minute)
+				} else {
+					changed.GrantID = "10000000-0000-4000-8000-000000000088"
+					changed.Token = strings.Repeat("b", 64)
+				}
+				if err := store.save(current, &changed); err != nil {
+					t.Fatal(err)
+				}
+			}
+			openSlot()
+			select {
+			case err := <-errs:
+				assertProblem(t, err, code)
+			case <-ctx.Done():
+				t.Fatal("read never completed")
+			}
+		})
+	}
+}

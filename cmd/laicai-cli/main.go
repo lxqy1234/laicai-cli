@@ -9,10 +9,14 @@ import (
 	"os/signal"
 
 	"github.com/lxqy1234/laicai-cli/internal/command"
+	"github.com/lxqy1234/laicai-cli/internal/desktop"
 	"github.com/lxqy1234/laicai-cli/internal/install"
 )
 
 func main() {
+	if handled, code := desktop.SessionHelper(); handled {
+		os.Exit(code)
+	}
 	if len(os.Args) == 2 && os.Args[1] == install.InspectArg {
 		b, err := install.LocalBundle()
 		if err != nil || json.NewEncoder(os.Stdout).Encode(b) != nil {

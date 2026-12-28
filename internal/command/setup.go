@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"strings"
 
 	"github.com/lxqy1234/laicai-cli/internal/install"
@@ -17,7 +16,7 @@ import (
 func showPlan(out io.Writer, p install.Plan) {
 	if p.Status == "recovery" || p.Status == "recovered" {
 		if p.Status == "recovery" {
-			fmt.Fprintln(out, "检测到中断的安装。仅恢复未完成的文件，不继续新安装。")
+			fmt.Fprintln(out, "检测到中断的安装。确认后在原 npx 命令末尾仅加 --recover，只恢复未完成的文件，不继续新安装。")
 		} else {
 			fmt.Fprintln(out, "已核对并恢复上次安装事务。请重新运行原命令。")
 		}
@@ -39,7 +38,7 @@ func showPlan(out io.Writer, p install.Plan) {
 	}
 	fmt.Fprintln(out, "程序入口  ", p.Entry)
 	if len(p.Hosts) == 0 {
-		fmt.Fprintln(out, "Skill     未选择客户端，仅安装程序")
+		fmt.Fprintln(out, "Skill     未选择 Agent 助手，仅安装程序")
 	} else {
 		fmt.Fprintln(out, "Skill     共享诊断、经营概览 · "+strings.Join(p.Hosts, "、"))
 		for _, root := range p.Roots {
@@ -56,10 +55,10 @@ func showPlan(out io.Writer, p install.Plan) {
 		if p.PathStatus == "current" {
 			fmt.Fprintln(out, "PATH      当前终端可用")
 		} else {
-			fmt.Fprintln(out, "PATH      请将以下目录置于用户 PATH 前部，重启客户端后复查：", filepath.Dir(p.Entry))
+			fmt.Fprintln(out, "PATH      当前终端未指向此版本，请使用上方程序入口的完整路径。")
 		}
 		if len(p.Hosts) > 0 {
-			fmt.Fprintln(out, "客户端    待新会话验证。试问：我有权限查哪些门店和数据？")
+			fmt.Fprintln(out, "Agent 助手  待新会话验证。试问：我有权限查哪些门店和数据？")
 		}
 		fmt.Fprintln(out, "授权      未修改、未核验。使用 laicai-cli auth status 查看。")
 	}
@@ -73,6 +72,8 @@ func setupError(w io.Writer, err error) int {
 	switch {
 	case errors.Is(err, install.ErrInterrupted):
 		code = "RECOVERY_REQUIRED"
+	case errors.Is(err, install.ErrNoRecovery):
+		code = "NO_RECOVERY_PENDING"
 	case errors.Is(err, install.ErrBusy):
 		code = "INSTALL_BUSY"
 	case errors.Is(err, install.ErrConflict):
@@ -96,7 +97,7 @@ func setupError(w io.Writer, err error) int {
 }
 
 func setup(ctx context.Context, source install.Source, o options, out, errOut io.Writer) int {
-	req := install.Request{Action: o.command, Agents: o.agents(), Preview: o.dryRun, Check: o.check, Migrate: o.migrate}
+	req := install.Request{Action: o.command, Agents: o.agents(), Preview: o.dryRun, Check: o.check, Migrate: o.migrate, Recover: o.recover}
 	req.Confirm = func(p install.Plan) bool {
 		if o.yes {
 			return true

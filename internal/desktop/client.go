@@ -17,10 +17,11 @@ import (
 var signerPublic string
 
 type Client struct {
-	server gateway
-	store  vault
-	pin    ed25519.PublicKey
-	open   func(string) error
+	server    gateway
+	store     vault
+	pin       ed25519.PublicKey
+	open      func(string) error
+	canBrowse func() bool
 }
 
 func New() *Client {
@@ -28,21 +29,27 @@ func New() *Client {
 	if err != nil || len(pin) != ed25519.PublicKeySize {
 		pin = nil
 	}
-	return &Client{server: fixedGateway(baseURL), store: systemVault{}, pin: pin, open: openBrowser}
+	server := fixedGateway(baseURL)
+	if environment == "online" {
+		server.device = systemDevice
+	}
+	return &Client{server: server, store: newVault(), pin: pin, open: openBrowser, canBrowse: canBrowse}
 }
 
 func (c *Client) Configured() bool { return len(c.pin) == ed25519.PublicKeySize }
 func Environment() string          { return environment }
 
 type Status struct {
-	OK             bool    `json:"ok"`
-	Mode           string  `json:"mode"`
-	Status         string  `json:"status"`
-	Account        *string `json:"account"`
-	ExpiresAt      *string `json:"expiresAt"`
-	Gateway        string  `json:"gatewayStatus"`
-	LastVerifiedAt *string `json:"lastVerifiedAt"`
-	Notice         string  `json:"notice"`
+	OK                  bool    `json:"ok"`
+	Mode                string  `json:"mode"`
+	Status              string  `json:"status"`
+	Account             *string `json:"account"`
+	ExpiresAt           *string `json:"expiresAt"`
+	Gateway             string  `json:"gatewayStatus"`
+	LastVerifiedAt      *string `json:"lastVerifiedAt"`
+	Notice              string  `json:"notice"`
+	Temporary           bool    `json:"temporary,omitempty"`
+	RevocationConfirmed *bool   `json:"revocationConfirmed,omitempty"`
 }
 
 func instant(t time.Time) *string {
@@ -54,7 +61,7 @@ func instant(t time.Time) *string {
 }
 
 func status(active *credential) Status {
-	s := Status{OK: true, Mode: "local", Status: "not_connected", Gateway: "not_configured", Notice: "本机尚未登录来菜 CLI 2.0。"}
+	s := Status{OK: true, Mode: "local", Status: "not_connected", Gateway: "not_configured", Notice: "本机尚未登录来菜 CLI。"}
 	if active == nil {
 		return s
 	}
@@ -89,6 +96,10 @@ func (c *Client) Status() (Status, error) {
 		return Status{}, err
 	}
 	s := status(a)
+	if temporaryVault(c.store) {
+		s.Temporary = true
+		s.Notice += " 当前环境仅支持最长 15 分钟的临时授权，到期需重新验证。"
+	}
 	if a != nil && a.Activation != "" {
 		s.Status = "pending"
 		s.Notice = pendingNotice
@@ -96,43 +107,91 @@ func (c *Client) Status() (Status, error) {
 	return s, nil
 }
 
-func (c *Client) forRead(ctx context.Context, diagnose bool) (*credential, error) {
+func (c *Client) readIdentity() (*credential, error) {
 	a, err := c.latest()
 	if err != nil {
 		return nil, err
 	}
 	if a == nil {
 		if !c.Configured() {
-			return nil, &Problem{3, "LOGIN_REQUIRED", "尚未登录。此构建未绑定授权公钥，无法登录，请联系管理员获取可授权版本。"}
+			return nil, newProblem(3, "LOGIN_REQUIRED", "尚未登录。此构建未绑定授权公钥，无法登录，请联系管理员获取可授权版本。")
 		}
 		return nil, needsLogin
 	}
 	waiting := a.Activation != ""
 	if !waiting && !a.ExpiresAt.After(time.Now()) {
-		return nil, &Problem{3, "SHARE_EXPIRED", "个人凭证已到期，请运行 laicai-cli auth login。"}
+		return nil, newProblem(3, "SHARE_EXPIRED", "个人凭证已到期，请运行 laicai-cli auth login。")
 	}
+	return a, nil
+}
+
+func (c *Client) forRead(ctx context.Context, diagnose bool) (active *credential, release func(), err error) {
+	a, err := c.readIdentity()
+	if err != nil {
+		return nil, nil, err
+	}
+	if a.Activation != "" && !diagnose {
+		return nil, nil, newProblem(3, "ACTIVATION_PENDING", pendingNotice)
+	}
+	if failure := pausedRead(time.Now()); failure != nil {
+		return nil, nil, failure
+	}
+	unlock, waited, err := readSlot(ctx, maxReadWait)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer func() {
+		if release == nil {
+			unlock()
+		}
+	}()
+	if waited {
+		// A queued request must not inherit a replacement login's scope.
+		live, err := c.readIdentity()
+		if err != nil {
+			return nil, nil, err
+		}
+		if live.GrantID != a.GrantID || live.Account != a.Account || live.Token != a.Token || live.Activation != a.Activation {
+			return nil, nil, localFailure(3, "AUTH_CHANGED", "排队期间登录状态已改变，未发送请求。请核对账号后重新查数。", "check_account", 0)
+		}
+		a = live
+	}
+	// A peer can have posted a cooldown while we waited for its slot.
+	if failure := pausedRead(time.Now()); failure != nil {
+		return nil, nil, failure
+	}
+	waiting := a.Activation != ""
 	// Even when activation returned an ambiguous 403, doctor can probe the
 	// gateway without sending a personal token or replaying the activation.
 	if diagnose {
 		if err := c.server.ping(ctx, a); err != nil {
 			if problem, ok := err.(*Problem); waiting && ok && problem.Code == "GATEWAY_DENIED" {
-				return nil, &Problem{3, "PENDING_GATEWAY_DENIED", "网关探测被拒绝，上次激活结果未知。请先在经营 BI 的「来菜CLI」页面核对个人授权，并联系管理员检查网关配置。请勿直接清除本机记录。"}
+				return nil, nil, newProblem(3, "PENDING_GATEWAY_DENIED", "网关探测被拒绝，上次激活结果未知。请先在经营 BI 的「来菜CLI」页面核对个人授权，并联系管理员检查网关配置。请勿直接清除本机记录。")
 			}
-			return nil, err
+			return nil, nil, err
 		}
 		if waiting {
-			return nil, &Problem{3, "ACTIVATION_PENDING", "网关基础探测通过。" + pendingNotice + "若仍被拒绝，请管理员核对激活和目录接口权限。"}
+			return nil, nil, newProblem(3, "ACTIVATION_PENDING", "网关基础探测通过。"+pendingNotice+"若仍被拒绝，请管理员核对激活和目录接口权限。")
+		}
+		if failure := pausedRead(time.Now()); failure != nil {
+			return nil, nil, failure
 		}
 	}
-	if waiting {
-		return nil, &Problem{3, "ACTIVATION_PENDING", pendingNotice}
-	}
-	return a, nil
+	return a, unlock, nil
 }
 
 func (c *Client) Login(ctx context.Context, replace bool, progress io.Writer) (Status, error) {
+	return c.login(ctx, replace, false, progress)
+}
+
+// LoginDevice asks the current user to confirm on a separate, trusted screen.
+func (c *Client) LoginDevice(ctx context.Context, replace bool, progress io.Writer) (Status, error) {
+	return c.login(ctx, replace, true, progress)
+}
+
+func (c *Client) login(ctx context.Context, replace, deviceCode bool, progress io.Writer) (Status, error) {
 	if !c.Configured() {
-		return Status{}, &Problem{3, "SIGNER_NOT_CONFIGURED", "本构建未绑定 BI 签发公钥，已停止登录。请使用已配置的来菜 CLI 2.0 构建。"}
+		return Status{}, newProblem(3, "SIGNER_NOT_CONFIGURED", "本构建未绑定 BI 签发公钥，已停止登录。请使用已配置的来菜 CLI 发行版。")
 	}
 	release, err := lockSession()
 	if err != nil {
@@ -150,14 +209,33 @@ func (c *Client) Login(ctx context.Context, replace bool, progress io.Writer) (S
 	if err != nil {
 		return Status{}, err
 	}
+	if err := prepareVault(c.store, replace); err != nil {
+		return Status{}, err
+	}
+	// A temporary store must request a correspondingly short-lived server
+	// grant. Never exchange a normal desktop credential and shorten it locally.
+	if deviceCode || temporaryVault(c.store) || (c.canBrowse != nil && !c.canBrowse()) {
+		return c.deviceLogin(ctx, original, replace, progress)
+	}
 	// The browser must still prove ownership of an expired or replaced grant.
 	// BI chooses renewal vs. new issuance from its live state, not our clock.
-	return c.pair(ctx, original, replace, progress)
+	result, err := c.pair(ctx, original, replace, progress)
+	// A desktop session can exist without a working URL handler, or forbid
+	// loopback. Only fall back after the listener has shut down and before
+	// any user decision. Never turn denial, cancellation or timeout into a new login.
+	if p, ok := err.(*Problem); ok && ctx.Err() == nil &&
+		(p.Code == "BROWSER_UNAVAILABLE" || p.Code == "LOOPBACK_UNAVAILABLE") {
+		if _, err := io.WriteString(progress, "本机浏览器授权不可用，原配对号已作废。改用设备码登录。\n"); err != nil {
+			return Status{}, deviceCancelled
+		}
+		return c.deviceLogin(ctx, original, replace, progress)
+	}
+	return result, err
 }
 
 func (c *Client) accept(ctx context.Context, m message, original *credential) (Status, error) {
 	next := m.credential
-	if !next.ExpiresAt.After(time.Now()) {
+	if !next.ExpiresAt.After(time.Now()) || (temporaryVault(c.store) && time.Until(next.ExpiresAt) > sessionTTL) {
 		return Status{}, invalidPair
 	}
 	if m.Kind == "refresh" {
@@ -166,6 +244,9 @@ func (c *Client) accept(ctx context.Context, m message, original *credential) (S
 			return Status{}, invalidPair
 		}
 		next.Token = original.Token
+		// Key-only refresh cannot change a grant's data collection terms.
+		next.DeviceAudit = original.DeviceAudit
+		next.DeviceKey = original.DeviceKey
 		if !next.valid(current) {
 			return Status{}, invalidPair
 		}
@@ -249,6 +330,10 @@ func (c *Client) promote(next *credential, issued bool) (Status, error) {
 	if !issued {
 		s.Notice = "已核验并更新网关配置，个人授权及到期时间不变。"
 	}
+	if temporaryVault(c.store) {
+		s.Temporary = true
+		s.Notice += " 使用临时授权，到期需本人重新验证。"
+	}
 	return s, nil
 }
 
@@ -258,6 +343,7 @@ func (c *Client) Logout(ctx context.Context, localOnly bool) (Status, error) {
 		return Status{}, err
 	}
 	defer release()
+	confirmed := false
 	for _, slot := range []string{pending, current} {
 		if !localOnly {
 			a, err := c.store.load(slot)
@@ -266,27 +352,35 @@ func (c *Client) Logout(ctx context.Context, localOnly bool) (Status, error) {
 			}
 			if a != nil {
 				if err := c.server.revoke(ctx, a); err != nil && !isInactive(err) {
-					return Status{}, &Problem{6, "REVOCATION_UNCONFIRMED", "未确认服务端撤销，已保留本机凭据。请在经营 BI 的「来菜CLI」页面撤销后重试，或用 auth logout --local 只清本机。"}
+					return Status{}, revocationUnconfirmed(err)
 				}
+				confirmed = true
 			}
 		}
 		if err := c.store.remove(slot); err != nil {
 			return Status{}, err
 		}
 	}
+	c.server.clearOverview()
 	s := status(nil)
-	s.Notice = "本机已退出。"
-	if localOnly {
+	s.RevocationConfirmed = &confirmed
+	switch {
+	case localOnly:
 		s.Notice = "仅清理了本机凭据，未向服务端确认撤销。"
+	case !confirmed:
+		s.Notice = "本机没有可撤销的凭据，未向服务端确认。若临时会话中断，请在经营 BI 核对并撤销仍有效的授权。"
+	default:
+		s.Notice = "本机已退出，服务端已确认对应凭据不再有效。"
 	}
 	return s, nil
 }
 
 func (c *Client) Schema(ctx context.Context) (bi.Catalog, error) {
-	a, err := c.forRead(ctx, false)
+	a, release, err := c.forRead(ctx, false)
 	if err != nil {
 		return bi.Catalog{}, err
 	}
+	defer release()
 	return c.server.catalog(ctx, a)
 }
 
@@ -301,14 +395,15 @@ type Identity struct {
 }
 
 func (c *Client) WhoAmI(ctx context.Context, diagnose bool) (Identity, error) {
-	a, err := c.forRead(ctx, diagnose)
+	a, release, err := c.forRead(ctx, diagnose)
 	if err != nil {
 		return Identity{}, err
 	}
+	defer release()
 	catalog, err := c.server.catalog(ctx, a)
 	if err != nil {
 		if p, ok := err.(*Problem); diagnose && ok && p.Code == "ACCESS_UNCONFIRMED" {
-			return Identity{}, &Problem{4, "SCHEMA_DENIED", "网关基础探测通过，但目录访问被拒绝。请核对个人权限和网关 Key 的目录接口范围。"}
+			return Identity{}, newProblem(4, "SCHEMA_DENIED", "网关基础探测通过，但目录访问被拒绝。请核对个人权限和网关 Key 的目录接口范围。")
 		}
 		return Identity{}, err
 	}
@@ -316,23 +411,43 @@ func (c *Client) WhoAmI(ctx context.Context, diagnose bool) (Identity, error) {
 }
 
 func (c *Client) Overview(ctx context.Context, r bi.Request) (bi.Result, error) {
-	var result bi.Result
-	a, err := c.forRead(ctx, false)
+	a, release, err := c.forRead(ctx, false)
 	if err != nil {
-		return result, err
-	}
-	catalog, err := c.server.catalog(ctx, a)
-	if err != nil {
-		return result, err
-	}
-	if _, err = catalog.CheckOverview(r); err != nil {
-		return result, err
-	}
-	if err = c.server.send(ctx, a, r.URI(), &result); err != nil {
 		return bi.Result{}, err
 	}
-	if !result.MatchesOverview(r, catalog.Scope) {
+	defer release()
+	catalog, err := c.server.overviewCatalog(ctx, a, r, nil)
+	if err != nil {
+		return bi.Result{}, err
+	}
+	// A concurrent process can receive a 429 while this catalog is in flight.
+	if failure := pausedRead(time.Now()); failure != nil {
+		return bi.Result{}, failure
+	}
+	var reply struct {
+		bi.Result
+		AccessVersion string
+	}
+	if err = c.server.send(ctx, a, r.URI(), &reply); err != nil {
+		return bi.Result{}, err
+	}
+	if reply.AccessVersion != catalog.AccessVersion {
+		// Reconcile once, including upgrades/rollbacks. Never replay query or
+		// expose its output while the effective scope is uncertain.
+		if reply.AccessVersion != "" && !accessVersionPattern.MatchString(reply.AccessVersion) {
+			c.server.clearOverview()
+			return bi.Result{}, badResponse
+		}
+		catalog, err = c.server.overviewCatalog(ctx, a, r, &reply.AccessVersion)
+		if err != nil {
+			return bi.Result{}, err
+		}
+		if reply.AccessVersion != catalog.AccessVersion {
+			return bi.Result{}, newProblem(4, "CLI_POLICY_CHANGED", "查询期间权限发生变化，未使用本次结果。请先核对当前目录和门店范围。")
+		}
+	}
+	if !reply.MatchesOverview(r, catalog.Scope) {
 		return bi.Result{}, badResponse
 	}
-	return result, nil
+	return reply.Result, nil
 }

@@ -35,6 +35,7 @@ type message struct {
 	Port          int
 	Kind          string
 	Proof         string
+	UserCode      string `json:"userCode,omitempty"`
 	SourceGrantID string `json:"sourceGrantId"`
 	credential
 }
@@ -72,7 +73,11 @@ func (r *receiver) unpack(raw string) (message, error) {
 	}
 	payload, err := jws.Verify(ed25519.PublicKey(r.client.pin))
 	now := time.Now().Unix()
-	if err != nil || json.Unmarshal(payload, &m) != nil || m.Issuer != "app_17k49d85t9k" || m.Audience != "laicai-cli-v2" ||
+	audience := "laicai-cli-v2"
+	if r.port == 0 {
+		audience = deviceAudience
+	}
+	if err != nil || json.Unmarshal(payload, &m) != nil || m.Issuer != "app_17k49d85t9k" || m.Audience != audience ||
 		m.Flow != r.flow || m.Port != r.port || m.Deadline <= now || m.Issued > now+30 ||
 		m.Deadline <= m.Issued || m.Deadline-m.Issued > 300 {
 		return message{}, invalidPair
@@ -137,7 +142,7 @@ func (r *receiver) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	r.mu.Unlock()
 	var outcome result
 	if m.Kind == "cancel" {
-		outcome.err = &Problem{3, "CANCELLED", "已取消本次授权，原授权不变。"}
+		outcome.err = newProblem(3, "CANCELLED", "已取消本次授权，原授权不变。")
 	} else {
 		// Closing the browser tab must not abort a keychain write or leave an
 		// already sent activation in an ambiguous state.
@@ -172,15 +177,15 @@ section{margin-top:20px;border-radius:16px;background:white;border:1px solid #e2
 h1{margin:0 0 8px;font-size:25px}p{margin:0;color:#475569;font-size:15px}</style>
 <main><header><b aria-hidden="true">&gt;_</b>来菜 CLI</header><section><h1>{{.Title}}</h1><p>{{.Hint}}</p></section></main></html>`))
 
-func openBrowser(target string) error {
-	switch runtime.GOOS {
-	case "darwin":
-		return exec.Command("/usr/bin/open", target).Run()
-	case "windows":
-		return exec.Command("rundll32.exe", "url.dll,FileProtocolHandler", target).Run()
-	default:
-		return exec.Command("xdg-open", target).Run()
+func canBrowse() bool {
+	if !hasDesktop() {
+		return false
 	}
+	if runtime.GOOS == "linux" {
+		_, err := exec.LookPath("xdg-open")
+		return err == nil
+	}
+	return true
 }
 
 func (c *Client) pair(ctx context.Context, original *credential, replace bool, progress io.Writer) (Status, error) {
@@ -194,7 +199,7 @@ func (c *Client) pair(ctx context.Context, original *credential, replace bool, p
 	}
 	listener, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
-		return Status{}, &Problem{3, "LOOPBACK_UNAVAILABLE", "无法启动本机接收端，请检查系统网络权限。"}
+		return Status{}, newProblem(3, "LOOPBACK_UNAVAILABLE", "无法启动本机接收端。可改用 laicai-cli auth login --device-code，无需开放端口。")
 	}
 	defer listener.Close()
 	var id [16]byte
@@ -216,19 +221,19 @@ func (c *Client) pair(ctx context.Context, original *credential, replace bool, p
 		_ = web.Shutdown(stop)
 	}()
 	fields := url.Values{"flow": {flow}, "port": {strconv.Itoa(r.port)},
-		"pk": {base64.RawURLEncoding.EncodeToString(publicKey)}}
+		"pk": {base64.RawURLEncoding.EncodeToString(publicKey)}, "audit": {"v2.1"}}
 	if original != nil {
 		fields.Set("grantId", original.GrantID)
 		if replace {
 			fields.Set("replace", "1")
 		}
 	}
-	if _, err := fmt.Fprintf(progress, "配对号 %s-%s  ·  请在本机浏览器核对账号和配对号后确认。\n",
+	if _, err := fmt.Fprintf(progress, "配对号 %s-%s  ·  请在本机浏览器核对账号和配对号后确认。\n本人确认设备审计后，向经营 BI 加密上报安装实例、设备名、可用的 MAC 地址、系统、架构、环境和版本。\n",
 		strings.ToUpper(flow[:3]), strings.ToUpper(flow[3:6])); err != nil || ctx.Err() != nil {
-		return r.interrupt(&Problem{3, "CANCELLED", "未确认配对号，未打开浏览器，原授权不变。"})
+		return r.interrupt(newProblem(3, "CANCELLED", "未确认配对号，未打开浏览器，原授权不变。"))
 	}
 	if c.open(c.server.base+"/cli/authorize#"+fields.Encode()) != nil {
-		return r.interrupt(&Problem{3, "BROWSER_UNAVAILABLE", "无法打开默认浏览器。请在有桌面浏览器的本机重新登录。"})
+		return r.interrupt(newProblem(3, "BROWSER_UNAVAILABLE", "无法打开默认浏览器。请运行 laicai-cli auth login --device-code，用本人手机或电脑确认。"))
 	}
 	timer := time.NewTimer(7 * time.Minute)
 	defer timer.Stop()
@@ -236,11 +241,11 @@ func (c *Client) pair(ctx context.Context, original *credential, replace bool, p
 	case response := <-r.done:
 		return response.status, response.err
 	case <-stopped:
-		return r.interrupt(&Problem{3, "LOOPBACK_CLOSED", "本机接收意外终止，请重新登录。"})
+		return r.interrupt(newProblem(3, "LOOPBACK_CLOSED", "本机接收意外终止，请重新登录。"))
 	case <-timer.C:
 		return r.interrupt(stale)
 	case <-ctx.Done():
-		return r.interrupt(&Problem{3, "LOGIN_INTERRUPTED", "已停止等待。若此前已确认授权，请再次运行 auth login 核实激活结果。"})
+		return r.interrupt(newProblem(3, "LOGIN_INTERRUPTED", "已停止等待。若此前已确认授权，请再次运行 auth login 核实激活结果。"))
 	}
 }
 

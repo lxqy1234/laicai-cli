@@ -71,9 +71,9 @@ func display(out io.Writer, format string, v any) int {
 	case preview:
 		fmt.Fprintln(&b, "请求预览 · 未发送，未校验账号和门店权限")
 		fmt.Fprintln(&b, data.Request.Method, data.Request.URI())
-		fmt.Fprintln(&b, "X-BI-CLI-Client:", data.Request.Headers["X-BI-CLI-Client"])
-		fmt.Fprintln(&b, "X-BI-CLI-Version:", data.Request.Headers["X-BI-CLI-Version"])
-		fmt.Fprintln(&b, "X-BI-CLI-Desktop-Version:", data.Request.Headers["X-BI-CLI-Desktop-Version"])
+		for _, name := range []string{"X-BI-CLI-Client", "X-BI-CLI-Version", "X-BI-CLI-Desktop-Version", "X-BI-CLI-Policy"} {
+			fmt.Fprintln(&b, name+":", data.Request.Headers[name])
+		}
 	case schemaOutput:
 		fmt.Fprintln(&b, data.Notice)
 		fmt.Fprintf(&b, "%s · %s\n", data.RoleName, data.Scope.Summary)
@@ -107,7 +107,7 @@ func showTargets(w io.Writer, targets []host.Target) {
 			fmt.Fprintln(w, "  新版同名项：", strings.Join(t.Existing, "、"))
 		}
 	}
-	fmt.Fprintln(w, "目录检查只读，不能证明客户端已加载 Skill。")
+	fmt.Fprintln(w, "目录检查只读，不能证明 Agent 助手已加载 Skill。")
 }
 
 // JSON remains the full-fidelity output. The table projects only common fields,

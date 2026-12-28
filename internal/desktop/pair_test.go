@@ -73,6 +73,7 @@ func TestBrowserCallback(t *testing.T) {
 		t.Run(action, func(t *testing.T) {
 			var statusLog bytes.Buffer
 			login := testLogin()
+			login.DeviceAudit, login.DeviceKey = "v2", testDeviceKey(t)
 			c := clientForTest(t, func(w http.ResponseWriter, r *http.Request) {
 				if action == "cancel" {
 					t.Error("cancel made a network request")
@@ -133,7 +134,7 @@ func TestBrowserCallback(t *testing.T) {
 						t.Fatalf("got status %d, want %d", resp.StatusCode, status)
 					}
 					returned := resp.Header.Get("Location")
-					for _, secret := range []string{login.Token, login.Activation, login.Gateway} {
+					for _, secret := range []string{login.Token, login.Activation, login.Gateway, login.DeviceKey} {
 						if strings.Contains(string(b)+returned+target, secret) {
 							t.Fatal("secret in public response")
 						}
@@ -185,13 +186,18 @@ func TestBrowserCallback(t *testing.T) {
 				if err != nil || result.Status != "verified" {
 					t.Fatal("failed authorization", err)
 				}
+				stored, err := c.store.load(current)
+				if err != nil || stored == nil || stored.DeviceAudit != "v2" || stored.DeviceKey != login.DeviceKey {
+					t.Fatal("signed device audit key was not promoted with the grant")
+				}
 			} else {
 				assertProblem(t, err, "CANCELLED")
 				if a, _ := c.store.load(current); a != nil {
 					t.Fatal("saved on cancellation")
 				}
 			}
-			if strings.Contains(fmt.Sprint(statusLog.String(), result), login.Token) {
+			output := fmt.Sprint(statusLog.String(), result)
+			if strings.Contains(output, login.Token) || strings.Contains(output, login.DeviceKey) {
 				t.Fatal("terminal output contained a credential")
 			}
 		})

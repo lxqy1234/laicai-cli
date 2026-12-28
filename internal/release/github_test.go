@@ -45,6 +45,7 @@ func TestReleaseRedirects(t *testing.T) {
 		strings.Replace(asset, "https:", "http:", 1):                           false,
 		strings.Replace(asset, "https://", "https://user@", 1):                 false,
 		strings.Replace(asset, "1506727659", "0", 1):                           false,
+		strings.Replace(asset, "f4ce-a021", "other.path", 1):                   false,
 		asset + "#untrusted":                                                   false,
 		strings.Replace(asset, "f4ce-a021", "%2e%2e", 1):                       false,
 	} {
@@ -59,8 +60,16 @@ func TestGitHubCheckThenDownloadWithoutAccount(t *testing.T) {
 	if len(PublicKey()) != ed25519.PublicKeySize {
 		t.Fatal("missing public release key")
 	}
-	if Platform() != "darwin-arm64" && Platform() != "darwin-amd64" && Platform() != "windows-amd64" {
-		t.Skip("desktop release channel only")
+	channel := bootstrap.ManifestName(Platform())
+	if channel == "" {
+		g := GitHub{transportFunc(func(*http.Request) (*http.Response, error) {
+			t.Fatal("contacted GitHub for an unsupported target")
+			return nil, ErrNetwork
+		})}
+		if _, err := g.Check(t.Context()); !errors.Is(err, ErrPlatform) {
+			t.Fatal(err)
+		}
+		return
 	}
 	old := bootstrap.ReleaseKey
 	t.Cleanup(func() { bootstrap.ReleaseKey = old })
@@ -78,11 +87,11 @@ func TestGitHubCheckThenDownloadWithoutAccount(t *testing.T) {
 		t.Fatal(err)
 	}
 	sig := base64.RawURLEncoding.EncodeToString(ed25519.Sign(private, body))
-	meta := map[string][]byte{"manifest.json": body, "manifest.sig": []byte(sig + "\n")}
+	meta := map[string][]byte{channel + ".json": body, channel + ".sig": []byte(sig + "\n")}
 	program := assetName(Platform())
 	transfers, metadata := 0, 0
 	g := GitHub{transportFunc(func(req *http.Request) (*http.Response, error) {
-		for _, k := range []string{"Authorization", "X-BI-Share-Token", "Cookie", "X-BI-CLI-Proof", "Referer", "X-BI-CLI-Version"} {
+		for _, k := range []string{"Authorization", "X-BI-Share-Token", "Cookie", "X-BI-CLI-Proof", "X-BI-CLI-Device", "Referer", "X-BI-CLI-Version"} {
 			if req.Header.Get(k) != "" {
 				t.Fatalf("unexpected %s", k)
 			}
@@ -129,9 +138,34 @@ func TestGitHubCheckThenDownloadWithoutAccount(t *testing.T) {
 	if err = g.Download(t.Context(), offer, f); err != nil || transfers != 2 {
 		t.Fatal(err, transfers)
 	}
-	meta["manifest.sig"] = []byte(strings.Repeat("a", 86))
+	meta[channel+".sig"] = []byte(strings.Repeat("a", 86))
 	if _, err = g.Check(t.Context()); !errors.Is(err, ErrInvalid) || transfers != 2 {
 		t.Fatal("bad manifest accepted", err)
+	}
+}
+
+func TestReleaseChannelNamesAndMissingLinuxManifest(t *testing.T) {
+	for platform, channel := range map[string]string{
+		"darwin-amd64": "manifest", "darwin-arm64": "manifest", "windows-amd64": "manifest",
+		"linux-amd64": "manifest-linux", "linux-arm64": "", "windows-arm64": "", "linux-386": "",
+	} {
+		if bootstrap.ManifestName(platform) != channel {
+			t.Fatalf("wrong channel for %s", platform)
+		}
+	}
+	if assetName("windows-amd64") != "laicai-cli-windows-amd64.exe" || assetName("linux-amd64") != "laicai-cli-linux-amd64" {
+		t.Fatal("platform asset name drift")
+	}
+	g := GitHub{transportFunc(func(*http.Request) (*http.Response, error) {
+		return reply(404, "", nil), nil
+	})}
+	for name, want := range map[string]error{
+		"manifest-linux.json": ErrPlatform, "manifest-linux.sig": ErrNetwork,
+		"manifest.json": ErrNetwork, "laicai-cli-linux-amd64": ErrNetwork,
+	} {
+		if err := g.fetch(t.Context(), "latest/download", name, 128, io.Discard); !errors.Is(err, want) {
+			t.Fatalf("%s: %v", name, err)
+		}
 	}
 }
 
@@ -154,7 +188,7 @@ func TestNetworkFailuresDoNotExposeRedirectsOrRetryIntegrityErrors(t *testing.T)
 					return nil, errors.New("private-link")
 				}
 			})}
-			_, err := g.Check(t.Context())
+			err := g.fetch(t.Context(), "latest/download", "manifest.json", 32768, io.Discard)
 			want := 1
 			if scenario == "offline" || scenario == "expired" {
 				want = 2

@@ -5,6 +5,8 @@ import (
 	"os"
 	"os/exec"
 	"syscall"
+
+	"golang.org/x/sys/windows"
 )
 
 func linked(info os.FileInfo) bool {
@@ -12,6 +14,10 @@ func linked(info os.FileInfo) bool {
 	return !ok || attr.FileAttributes&syscall.FILE_ATTRIBUTE_REPARSE_POINT != 0
 }
 func syncDir(string) {}
+
+func fileBusy(err error) bool {
+	return errors.Is(err, windows.ERROR_SHARING_VIOLATION) || errors.Is(err, windows.ERROR_LOCK_VIOLATION)
+}
 
 // The running launcher and a previous CLI executable can both remain open.
 // Only the small active-version record is replaced during an update.

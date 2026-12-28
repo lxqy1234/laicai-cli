@@ -10,7 +10,17 @@ MCowBQYDK2VwAyEA7kSh5M0s3XPsG8ZiSCATmXp0KtIuuocMsvvVJuOna/U=
 
 ## 独立核验发布文件
 
-从同一标签下载 `manifest.json`、`manifest.sig` 和需要的文件。把上面的完整公钥保存为 `release.pem`。使用支持 Ed25519 的 OpenSSL 3 或更高版本，在新的下载目录中执行：
+先确认[正式发布页](https://github.com/lxqy1234/laicai-cli/releases/latest)上有对应系统的文件。**2.0.0 只发布了 Apple 芯片 Mac 版。** 下表列出各平台验收通过后使用的文件名，不表示已经发布。
+
+| 平台 | 清单和分离签名 | 程序 |
+|---|---|---|
+| Apple 芯片 Mac | `manifest.json`、`manifest.sig` | `laicai-cli-darwin-arm64` |
+| Windows x64 | `manifest.json`、`manifest.sig` | `laicai-cli-windows-amd64.exe` |
+| Linux x64 | `manifest-linux.json`、`manifest-linux.sig` | `laicai-cli-linux-amd64` |
+
+2.0.x 更新器遇到不认识的平台会拒绝整份清单，因此 Linux 单独签名。两份清单属于同一个发布版本，应指向相同的源代码提交、发布序号和引导包。缺少本平台的签名、清单或程序时，不能改用另一个平台的文件。
+
+从同一标签下载对应清单、签名和待核对的文件。把上面的完整公钥保存为 `release.pem`。使用支持 Ed25519 的 OpenSSL 3 或更高版本，在新的下载目录中执行以下示例。若核验 Linux，命令中的 `manifest.sig` 和 `manifest.json` 需同时换成 `manifest-linux.sig` 和 `manifest-linux.json`。
 
 ```sh
 { tr -d '\r\n' < manifest.sig | tr '_-' '/+'; printf '=='; } | openssl base64 -d -A > signature.bin

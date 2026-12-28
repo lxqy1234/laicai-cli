@@ -13,6 +13,7 @@ import (
 )
 
 const Realtime = "realtime"
+const AccessHandshake = "v1"
 
 // Request describes what the client would send, without a host or either credential.
 type Request struct {
@@ -38,6 +39,7 @@ func read(path string) Request {
 			"X-BI-CLI-Client":          "laicai-cli",
 			"X-BI-CLI-Version":         version.Protocol,
 			"X-BI-CLI-Desktop-Version": version.CLI,
+			"X-BI-CLI-Policy":          AccessHandshake,
 		},
 	}
 }

@@ -1,0 +1,136 @@
+name: Native CLI acceptance
+
+on:
+  push:
+    branches: [verify/cli-2.1-1228, main]
+
+permissions:
+  contents: read
+
+jobs:
+  native:
+    if: github.repository == 'lxqy1234/laicai-cli' && !github.event.repository.private && !github.event.deleted
+    name: ${{ matrix.target }} · ${{ matrix.image }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {image: macos-15, target: darwin-arm64}
+          - {image: windows-2025, target: windows-amd64}
+          - {image: ubuntu-24.04, target: linux-amd64}
+    runs-on: ${{ matrix.image }}
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: bash
+    env:
+      TARGET: ${{ matrix.target }}
+      GIT_TERMINAL_PROMPT: '0'
+      GOTOOLCHAIN: local
+      GOTELEMETRY: 'off'
+      GOPROXY: 'off'
+      GOFLAGS: -mod=readonly
+      LAICAI_NATIVE_PROCESS_TEST: '1'
+
+    steps:
+      - name: Clone the exact public SHA-256 commit without credentials
+        run: |
+          git --version
+          [[ "$GITHUB_SHA" =~ ^[0-9a-f]{64}$ ]]
+          git -c credential.helper= -c core.autocrlf=false clone --no-tags --depth=1 \
+            --single-branch --branch "$GITHUB_REF_NAME" https://github.com/lxqy1234/laicai-cli.git .
+          [[ "$(git rev-parse --show-object-format)" == sha256 ]]
+          [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
+
+      - name: Verify native toolchain and fetch only the pinned Go modules
+        id: ready
+        run: |
+          go version
+          node --version
+          npm --version
+          npx --version
+          [[ "$(go env GOHOSTOS)-$(go env GOHOSTARCH)" == "$TARGET" ]]
+          [[ "$(go env GOOS)-$(go env GOARCH)" == "$TARGET" ]]
+          # go.mod requires Go 1.25+; never auto-install another toolchain.
+          GOPROXY=https://proxy.golang.org go mod download
+          go mod verify
+          git diff --exit-code -- go.mod go.sum
+
+      - name: Go vet
+        run: go vet ./...
+
+      - name: Installation, in-use rollback, synthetic authorization and Linux short sessions
+        if: "!cancelled() && steps.ready.outcome == 'success'"
+        env:
+          LAICAI_NATIVE_SESSION_TEST: '1'
+        run: |
+          report="$(mktemp)"
+          trap 'rm -f "$report"' EXIT
+          go test -v -count=1 -timeout=6m -skip '^TestNativeVaultRoundTrip$' ./... | tee "$report"
+          # Only these two Unix mode-bit cases do not apply to Windows. Its
+          # read-only installation tests enforce the equivalent native ACLs.
+          awk -v os="$RUNNER_OS" '/^[[:space:]]*--- SKIP:/ {
+            if (os == "Windows" && $3 ~ /^TestInstallationInstanceLeavesForeignAndBrokenFilesUntouched\/(public|read-only)$/) next
+            print "::error::Unexpected skip: " $3; failed=1
+          } END {exit failed}' "$report"
+          required=(
+            TestReadOnlyFirstInstall TestReadOnlyAgentRoot
+            TestLauncherCopyReleasesSourceBeforeMoveAndRemoval TestRepeatInstallPreservesRunningFiles
+            TestRacingInstallersCannotCommitTheSamePlanTwice TestSignedUpgradeAndRollbackWhileInUse
+            TestBrowserCallback TestLoginWithNoBrowserUsesSignedDeviceChannel
+            TestDeviceLoginCancelsOnlyItsTicketWhenInterrupted TestDevicePollStopsOnTerminalSignals
+            TestLogoutReportsWhetherRevocationWasConfirmed
+          )
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            required+=(
+              TestLinuxSessionBusDeadline TestNativeLinuxSessionRoundTrip
+              TestNativeLinuxSessionExpiryAndPermissions TestLinuxProcessPendingPromotionRefreshAndLogout
+              TestLinuxProcessExpiryAndInterruptedStartup TestLinuxProcessRecoveryAndUnsafePaths
+              TestLinuxProcessRejectsMissingDescriptor
+            )
+          fi
+          for test in "${required[@]}"; do
+            grep -Fq -- "--- PASS: $test (" "$report" || { echo "::error::$test missing or skipped"; exit 1; }
+          done
+
+      - name: Race detector
+        if: "!cancelled() && steps.ready.outcome == 'success'"
+        env:
+          CGO_ENABLED: '1'
+          GORACE: atexit_sleep_ms=0
+        run: go test -race -count=1 -timeout=6m -skip '^TestNative(VaultRoundTrip|LinuxSession)' ./...
+
+      - name: Real npx and native Go via loopback HTTPS with disposable test keys
+        if: "!cancelled() && steps.ready.outcome == 'success'"
+        env:
+          LAICAI_NPX_TLS_TEST: '1'
+        run: |
+          if [[ "$RUNNER_OS" == macOS && -x /opt/homebrew/opt/openssl@3/bin/openssl ]]; then
+            export PATH="/opt/homebrew/opt/openssl@3/bin:$PATH"
+          fi
+          openssl version
+          node --test bootstrap/install.test.cjs bootstrap/native.test.cjs
+
+      - name: Cross-process native credentials (Keychain, WinCred or isolated Secret Service)
+        if: "!cancelled() && steps.ready.outcome == 'success'"
+        env:
+          LAICAI_NATIVE_VAULT_TEST: '1'
+        run: |
+          scratch="$(mktemp -d)"
+          trap 'rm -rf "$scratch"' EXIT
+          launch=(env)
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends dbus-daemon gnome-keyring
+            export XDG_RUNTIME_DIR="$scratch/run" XDG_DATA_HOME="$scratch/data" XDG_CONFIG_HOME="$scratch/config"
+            mkdir -m 700 "$XDG_RUNTIME_DIR" "$XDG_DATA_HOME" "$XDG_CONFIG_HOME"
+            launch=(dbus-run-session -- bash -euo pipefail -c '
+              openssl rand -hex 32 | gnome-keyring-daemon --unlock --components=secrets >/dev/null
+              exec "$@"
+            ' --)
+          fi
+          "${launch[@]}" go test -v -count=1 -timeout=2m -run '^TestNativeVaultRoundTrip$' ./internal/desktop \
+            | tee "$scratch/vault.log"
+          grep -Fq -- '--- PASS: TestNativeVaultRoundTrip (' "$scratch/vault.log" || {
+            echo "::error::Native credential round trip missing or skipped"; exit 1;
+          }
