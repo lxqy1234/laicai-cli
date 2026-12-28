@@ -6,7 +6,7 @@
 
 ## 安装
 
-[2.1.0](https://github.com/lxqy1234/laicai-cli/releases/tag/v2.1.0) 支持 **Apple 芯片 Mac**。首次安装需要原生 ARM64 的 Node.js 18.17+ 和 npx。其他平台请使用经营 BI 网页。
+[2.1.1](https://github.com/lxqy1234/laicai-cli/releases/tag/v2.1.1) 支持 **Apple 芯片 Mac**。首次安装需要原生 ARM64 的 Node.js 18.17+ 和 npx。其他平台请使用经营 BI 网页。
 
 ### 让 Agent 助手安装
 
@@ -21,7 +21,7 @@ https://github.com/lxqy1234/laicai-cli/blob/main/INSTALL.md
 ### 在终端安装
 
 ```sh
-npx -y --strict-ssl=true --ignore-scripts https://github.com/lxqy1234/laicai-cli/releases/download/v2.1.0/laicai-install.tgz
+npx -y --strict-ssl=true --ignore-scripts https://github.com/lxqy1234/laicai-cli/releases/download/v2.1.1/laicai-install.tgz
 ```
 
 安装程序优先接入 WorkBuddy，其次是 Codex。两者都未检测到时只安装 CLI。要指定助手、迁移旧版或恢复中断的安装，请参阅[安装指南](INSTALL.md)。
@@ -90,7 +90,7 @@ laicai-cli operations +overview --start 2026-11-01 --end 2026-11-07 --format tab
 
 ## 更新
 
-2.0.0 可继续使用。检查更新无需登录。确认升级后，程序和已接入的 Skill 一起更新。
+2.0.0 和 2.1.0 可继续使用。检查更新无需登录。确认升级后，程序和已接入的 Skill 一起更新。
 
 ```sh
 ~/.local/bin/laicai-cli update --check

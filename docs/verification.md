@@ -4,7 +4,7 @@
 
 ## 下载文件
 
-从 [v2.1.0](https://github.com/lxqy1234/laicai-cli/releases/tag/v2.1.0) 下载以下四个附件，放在同一空目录。GitHub 自动生成的源码压缩包不用于安装。
+从 [v2.1.1](https://github.com/lxqy1234/laicai-cli/releases/tag/v2.1.1) 下载以下四个附件，放在同一空目录。GitHub 自动生成的源码压缩包不用于安装。
 
 | 文件 | 用途 |
 |---|---|
@@ -34,8 +34,8 @@ openssl pkeyutl -verify -pubin -inkey release.pem -rawin -in manifest.json -sigf
 
 验证成功后，核对以下信息：
 
-- 仓库为 `lxqy1234/laicai-cli`，程序和 Skill 版本为 `2.1.0`，协议为 `1.4.0`，发布序号为 `3`，平台仅有 `darwin-arm64`。
-- `commit` 为[源码提交](https://github.com/lxqy1234/laicai-cli/commit/d10389c09467e2832c8c3cf1a385b3fb64125e1c5bf9e85e2b42d550d655090c)的前 40 位，`notes` 末尾为完整的 64 位提交 ID。
+- 仓库为 `lxqy1234/laicai-cli`，程序和 Skill 版本为 `2.1.1`，协议为 `1.4.0`，发布序号为 `4`，平台仅有 `darwin-arm64`。
+- `commit` 为[源码提交](https://github.com/lxqy1234/laicai-cli/commit/4e4988e92a5947d0c7106531bfaed33c1bcb2e735c9d99c3f934cc7959c12a1b)的前 40 位，`notes` 末尾为完整的 64 位提交 ID。
 - 清单未过期，版本未被撤回或停用。
 
 ## 核对大小和摘要

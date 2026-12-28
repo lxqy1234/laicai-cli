@@ -1,6 +1,6 @@
 # 平台与常见问题
 
-[来菜 CLI 2.1.0](https://github.com/lxqy1234/laicai-cli/releases/tag/v2.1.0) 支持 **Apple 芯片 Mac**。登录需要同一台 Mac 上的浏览器、可用的 macOS 钥匙串和本机回环连接。当前不支持设备码登录。Intel Mac、Windows、Linux、SSH 和云端环境请使用经营 BI 网页。
+[来菜 CLI 2.1.1](https://github.com/lxqy1234/laicai-cli/releases/tag/v2.1.1) 支持 **Apple 芯片 Mac**。登录需要同一台 Mac 上的浏览器、可用的 macOS 钥匙串和本机回环连接。当前不支持设备码登录。Intel Mac、Windows、Linux、SSH 和云端环境请使用经营 BI 网页。
 
 [安装](../INSTALL.md) · [代理与证书](#代理与证书) · [登录与退出](#登录与退出) · [查询错误](#查询错误) · [数据与隐私](#数据与隐私)
 

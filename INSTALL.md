@@ -6,7 +6,7 @@
 
 ## 1. 检查现有安装
 
-2.1.0 仅支持 Apple 芯片 Mac。请在用户的桌面会话中操作。其他平台请使用经营 BI 网页。
+2.1.1 仅支持 Apple 芯片 Mac。请在用户的桌面会话中操作。其他平台请使用经营 BI 网页。
 
 如果 `~/.local/bin/laicai-cli` 已存在，先检查版本和安装状态：
 
@@ -42,7 +42,7 @@ npx --version
 ### 预览
 
 ```sh
-npx -y --strict-ssl=true --ignore-scripts https://github.com/lxqy1234/laicai-cli/releases/download/v2.1.0/laicai-install.tgz --dry-run --agent workbuddy
+npx -y --strict-ssl=true --ignore-scripts https://github.com/lxqy1234/laicai-cli/releases/download/v2.1.1/laicai-install.tgz --dry-run --agent workbuddy
 ```
 
 预览会下载并验证文件，不会安装或登录。核对版本、路径和目标助手。即使退出码为 0，也要查看是否有以下提示：
@@ -56,7 +56,7 @@ npx -y --strict-ssl=true --ignore-scripts https://github.com/lxqy1234/laicai-cli
 确认预览无冲突后，去掉 `--dry-run` 执行安装：
 
 ```sh
-npx -y --strict-ssl=true --ignore-scripts https://github.com/lxqy1234/laicai-cli/releases/download/v2.1.0/laicai-install.tgz --agent workbuddy
+npx -y --strict-ssl=true --ignore-scripts https://github.com/lxqy1234/laicai-cli/releases/download/v2.1.1/laicai-install.tgz --agent workbuddy
 ```
 
 ## 3. 离线自检
@@ -70,7 +70,7 @@ npx -y --strict-ssl=true --ignore-scripts https://github.com/lxqy1234/laicai-cli
 
 | 字段 | 预期值 |
 |---|---|
-| `cliVersion`、`skillsVersion` | `2.1.0` |
+| `cliVersion`、`skillsVersion` | `2.1.1` |
 | `protocolVersion` | `1.4.0` |
 | `ok`、`releaseConfigured`、`signerConfigured` | `true` |
 
@@ -83,7 +83,7 @@ npx -y --strict-ssl=true --ignore-scripts https://github.com/lxqy1234/laicai-cli
 仅在预览提示有未完成的安装且用户同意恢复时执行。包地址后只加 `--recover`：
 
 ```sh
-npx -y --strict-ssl=true --ignore-scripts https://github.com/lxqy1234/laicai-cli/releases/download/v2.1.0/laicai-install.tgz --recover
+npx -y --strict-ssl=true --ignore-scripts https://github.com/lxqy1234/laicai-cli/releases/download/v2.1.1/laicai-install.tgz --recover
 ```
 
 此命令只恢复上次操作。完成后重新[预览](#预览)；若仍失败，保留原目录和备份。
