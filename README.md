@@ -4,9 +4,11 @@
 
 试着问：「昨天我负责的门店实收多少？哪些店缺报？」
 
-**正式版 [2.0.0](https://github.com/lxqy1234/laicai-cli/releases/tag/v2.0.0) 仅开放 Apple 芯片 Mac。** 初装使用 Node.js 18.17+ 和 npx。Windows、Linux、Intel Mac 和云端终端请先使用经营 BI 网页。
+**[正式版 2.1.0](https://github.com/lxqy1234/laicai-cli/releases/tag/v2.1.0) 仅开放 Apple 芯片 Mac 的本机桌面。** Windows、Linux、Intel Mac 和云端终端请先使用经营 BI 网页。详见[平台与网络要求](docs/platforms.md)。
 
-当前源码在做 2.1 跨平台适配。**能编译不等于已经发包。** 各系统的安装位置、设备码登录、短期会话和代理排查见[平台说明](docs/platforms.md)。旧版未被强制升级。
+2.1.0 支持恢复中断的安装，限制多个 Agent 助手同时发起的查询，并区分限流、查询繁忙和网关额度异常。
+
+**已安装 2.0.0？** 可以继续使用。想升级时，先运行 `~/.local/bin/laicai-cli update --check`，再运行 `~/.local/bin/laicai-cli update` 并确认。程序和已选 Skill 会一起更新，无需为升级而重新登录。
 
 ## 让 Agent 助手安装
 
@@ -18,10 +20,10 @@
 
 ## 自己安装
 
-在 Apple 芯片 Mac 的终端运行：
+初次安装需要原生 ARM64 的 Node.js 18.17+ 和 npx。在 Apple 芯片 Mac 的终端运行：
 
 ```sh
-npx -y --strict-ssl=true --ignore-scripts https://github.com/lxqy1234/laicai-cli/releases/download/v2.0.0/laicai-install.tgz
+npx -y --strict-ssl=true --ignore-scripts https://github.com/lxqy1234/laicai-cli/releases/download/v2.1.0/laicai-install.tgz
 ```
 
 安装程序可自动配置 Skill，目前优先识别 WorkBuddy，其次是 Codex。都没检测到时只装命令行程序。可在命令末尾加 `--agent workbuddy` 或 `--agent codex` 指定目标，先加 `--dry-run` 可以预览。遇到旧版先核对备份提示，确认后才加 `--migrate`，不导入旧凭据。
@@ -43,7 +45,7 @@ laicai-cli operations +overview --start 2026-11-01 --end 2026-11-07 --period ran
 
 与 Agent 助手**新建会话**，试问：「用来菜 2026 年 11 月离线示例，比较两家店的实收和人效，说明哪家没有有效目标。」演示只包含虚构门店。`--dry-run` 只预览请求，不检查业务权限；两者互斥。真实查询失败不会改用示例回答。
 
-需要查真实数据时，由本人完成浏览器授权。尚无查询权限时，先在经营 BI 的「来菜 CLI」页面申请：
+需要查真实数据时，首次使用由本人完成同机浏览器授权。若已有有效授权，可跳过 `auth login`。尚无查询权限时，先在经营 BI 的「来菜 CLI」页面申请：
 
 ```sh
 laicai-cli auth login
@@ -69,7 +71,8 @@ laicai-cli operations +overview --month 2026-11 --format table
 |---|---|
 | 检查正式版本 | `laicai-cli update --check` 只获取 GitHub 最新正式版清单与签名，不下载程序，不读取个人授权。 |
 | 安装更新 | 终端运行 `laicai-cli update`，确认后一起切换程序和已选 Skill。Agent 助手应先检查，获准后才执行 `laicai-cli update --yes`。不会在普通查数时更新。 |
-| 查看或修复中断 | `laicai-cli skills repair --dry-run` 检查缺失文件。运行 `laicai-cli skills repair` 确认恢复，再重试上一步。若入口损坏，请参考 [npx 安装指南](INSTALL.md)重新预检。 |
+| 安装或更新中断 | 先按 [npx 安装指南](INSTALL.md)预览。提示未完成安装时，确认后在 2.1.0 包地址后只加 `--recover`，恢复完重新预览。 |
+| Skill 文件缺失 | 用 `laicai-cli skills repair --dry-run` 检查，确认后运行 `laicai-cli skills repair`。保留用户自己的修改。 |
 | 退出 | `laicai-cli auth logout` 先撤销个人授权再清理本机。仅本机移除不会撤销服务端授权。 |
 | 诊断 | `laicai-cli doctor` 不联网；`laicai-cli doctor --online` 需要已保存的授权，会探测网关和目录。 |
 
@@ -77,17 +80,21 @@ laicai-cli operations +overview --month 2026-11 --format table
 
 默认输出 JSON，`--format table` 适合终端。退出码：0 成功，1 安装、完整性或本机错误，2 参数错误，3 待登录或恢复授权，4 权限或范围拒绝，5 请求过大或无对应示例，6 网络、限流或服务错误，42 当前版本停用。遇到 42 时停止查数，执行 `laicai-cli update --check` 后确认更新。
 
-## 设备与重新验证（候选功能，未包含在已发布的 2.0.0 中）
+## 设备与重新验证
 
-- BI 启用设备审计并由本人在浏览器确认后，2.1 候选会在本机加密发送随机安装标识、设备短名称、可用的一张活动网卡 MAC 地址、操作系统、架构、环境类别和 CLI 版本。只随经营 BI 的五个 HTTPS 请求（激活、探测、目录、查询、撤销）发送。各次请求的密文不同；读取不到的字段留空。本次授权未开启上报、或本机没有格式有效的审计密钥时，不采集也不改发明文。离线命令、安装和 GitHub 更新不采集这些信息。
+**本次开放的是同机浏览器授权。** 当前经营 BI 未启用设备码登录和新版设备审计，更新程序不会为旧授权打开设备上报。
+
+- BI 启用设备审计并由本人在浏览器确认后，CLI 才会在本机加密发送随机安装标识、设备短名称、可用的一张活动网卡 MAC 地址、操作系统、架构、环境类别和 CLI 版本。只随经营 BI 的五个 HTTPS 请求（激活、探测、目录、查询、撤销）发送。各次请求的密文不同；读取不到的字段留空。本次授权未开启上报、或本机没有格式有效的审计密钥时，不采集也不改发明文。离线命令、安装和 GitHub 更新不采集这些信息。
 - 旧授权不会自动打开上报。单独刷新网关不会改变原授权；服务端轮换审计密钥也不会清除本机密钥。要停止这份授权的上报，请执行 `laicai-cli auth logout` 完成退出。名称和网卡地址是客户端自报数据，切换网卡或使用私有地址都可能造成变化，不能单独用来认定是谁操作。
-- 管理员可核对完成配对的设备、地址尾号、本次授权的安装代号和最近调用，强制注销指定授权。BI 不保存原始安装标识或完整 MAC。遇到 `SHARE_REVOKED` 时停止查数，由本人重新执行 `laicai-cli auth login` 并核对配对号。强制注销不会撤销账号本身的查询资格。
+- 遇到 `SHARE_REVOKED` 时停止查数，由本人重新执行 `laicai-cli auth login` 并核对配对号。若查询资格已变更，先在经营 BI 核对权限。
 
-## 并发与请求失败（当前源码，未包含在已发布的 2.0.0 中）
+## 并发与请求失败
 
 共享系统用户缓存目录、使用同一运行环境的 CLI 最多同时进行 **4 次在线读取**，包括不同 Agent 助手会话启动的独立进程。一次经营概览从校验目录到查询结束只占一个位置；其余请求最多等待 4 秒，超时在本机停止。等待后会重新核对本机登录，不会替换成另一账号继续查。这个上限不是每秒配额，也不提高服务端限额。`auth status`、登录、退出、本地演示及更新不占用读取位置。
 
 **可访问的数据集和门店由经营 BI 管理。** 管理员修改角色或门店后，不需要重新安装或换发个人凭证。当前命令只查经营概览，不代表本人的 BI 权限只有这一项。要看最新目录，运行 `laicai-cli schema`；`schema`、`whoami` 和 `doctor --online` 始终联网核对。
+
+**当前经营 BI 未返回权限版本，查询前仍会联网核对目录。** 以下优化要等 BI 启用权限握手后才生效：
 
 登录或首次查数时，支持权限握手的 BI 会同时返回权限版本。多个进程同时首次查数时，只共享成功的目录预检，不共享查询结果。等待同一目录写入最多 4 秒，超时在本机停止，不并发补发目录请求。之后同一份授权下的概览通常只发查询，BI 每次独立鉴权。用到新门店会先核对目录；查询返回的版本变化时最多补查一次目录，不重发查询。权限不足时整次停止，不删掉门店重试。
 
