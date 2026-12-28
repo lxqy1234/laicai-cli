@@ -25,6 +25,8 @@ jobs:
         shell: bash
     env:
       TARGET: ${{ matrix.target }}
+      ACCEPTANCE_GO: '1.27.5'
+      ACCEPTANCE_NODE: '24.16.0'
       GIT_TERMINAL_PROMPT: '0'
       GOTOOLCHAIN: local
       GOTELEMETRY: 'off'
@@ -36,11 +38,25 @@ jobs:
       - name: Clone the exact public SHA-256 commit without credentials
         run: |
           git --version
-          [[ "$GITHUB_SHA" =~ ^[0-9a-f]{64}$ ]]
+          [[ "$GITHUB_SHA" =~ ^[0-9a-f]{64}$ ]] || exit 1
           git -c credential.helper= -c core.autocrlf=false clone --no-tags --depth=1 \
             --single-branch --branch "$GITHUB_REF_NAME" https://github.com/lxqy1234/laicai-cli.git .
-          [[ "$(git rev-parse --show-object-format)" == sha256 ]]
+          [[ "$(git rev-parse --show-object-format)" == sha256 ]] || exit 1
           [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
+
+      # The macOS image has Go in its tool cache but not on PATH. Select the
+      # same toolchains on all three hosts, downloading only missing versions.
+      - name: Select Go from the runner tool cache
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ env.ACCEPTANCE_GO }}
+          cache: false
+
+      - name: Select Node.js and its bundled npm and npx
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.ACCEPTANCE_NODE }}
+          package-manager-cache: false
 
       - name: Verify native toolchain and fetch only the pinned Go modules
         id: ready
@@ -49,9 +65,10 @@ jobs:
           node --version
           npm --version
           npx --version
-          [[ "$(go env GOHOSTOS)-$(go env GOHOSTARCH)" == "$TARGET" ]]
-          [[ "$(go env GOOS)-$(go env GOARCH)" == "$TARGET" ]]
-          # go.mod requires Go 1.25+; never auto-install another toolchain.
+          [[ "$(go env GOVERSION)" == "go$ACCEPTANCE_GO" ]] || { echo "::error::Unexpected Go version"; exit 1; }
+          [[ "$(node --version)" == "v$ACCEPTANCE_NODE" ]] || { echo "::error::Unexpected Node.js version"; exit 1; }
+          [[ "$(go env GOHOSTOS)-$(go env GOHOSTARCH)" == "$TARGET" ]] || { echo "::error::Wrong host"; exit 1; }
+          [[ "$(go env GOOS)-$(go env GOARCH)" == "$TARGET" ]] || { echo "::error::Cross-build refused"; exit 1; }
           GOPROXY=https://proxy.golang.org go mod download
           go mod verify
           git diff --exit-code -- go.mod go.sum
@@ -77,6 +94,8 @@ jobs:
             TestReadOnlyFirstInstall TestReadOnlyAgentRoot
             TestLauncherCopyReleasesSourceBeforeMoveAndRemoval TestRepeatInstallPreservesRunningFiles
             TestRacingInstallersCannotCommitTheSamePlanTwice TestSignedUpgradeAndRollbackWhileInUse
+            TestAccessColdStartCoalescesDirectoryOnly TestAccessSlowColdStartCoalescesDirectoryOnly
+            TestAccessBusyCatalogStopsLocally
             TestBrowserCallback TestLoginWithNoBrowserUsesSignedDeviceChannel
             TestDeviceLoginCancelsOnlyItsTicketWhenInterrupted TestDevicePollStopsOnTerminalSignals
             TestLogoutReportsWhetherRevocationWasConfirmed

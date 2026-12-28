@@ -15,8 +15,10 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
+	"github.com/gofrs/flock"
 	"github.com/lxqy1234/laicai-cli/internal/bi"
 )
 
@@ -401,14 +403,72 @@ func TestAccessHandshakeAcrossProcesses(t *testing.T) {
 }
 
 func TestAccessColdStartCoalescesDirectoryOnly(t *testing.T) {
+	checkColdStart(t, 120*time.Millisecond)
+}
+
+func TestAccessSlowColdStartCoalescesDirectoryOnly(t *testing.T) {
+	// The first successful handshake can outlast the old one-second lock
+	// timeout. Other readers must not start their own schema requests.
+	checkColdStart(t, 1250*time.Millisecond)
+}
+
+func TestAccessBusyCatalogStopsLocally(t *testing.T) {
+	c := clientForTest(t, func(http.ResponseWriter, *http.Request) {
+		t.Error("a blocked or expired reader sent a request")
+	})
+	c.server.overviewFile = filepath.Join(t.TempDir(), "overview")
+	writer := flock.New(c.server.overviewFile + ".lock")
+	if locked, err := writer.TryLock(); err != nil || !locked {
+		t.Fatal("failed to hold catalog lock", err)
+	}
+	defer writer.Unlock()
+	r := overviewRequest(t, "")
+	synctest.Test(t, func(t *testing.T) {
+		login := testLogin()
+		check := func(ctx context.Context, code string) {
+			t.Helper()
+			_, err := c.server.overviewCatalog(ctx, &login, r, nil)
+			assertProblem(t, err, code)
+			if code != "SHARE_EXPIRED" {
+				p, ok := err.(*Problem)
+				if !ok || p.Recovery == nil || !p.Recovery.Local || p.Recovery.Stage != "schema" {
+					t.Fatal("missing local directory wait attribution")
+				}
+			}
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+		defer cancel()
+		check(ctx, "READ_TIMEOUT")
+		// A post-query permission check must not claim nothing was sent.
+		required := accessA
+		_, err := c.server.overviewCatalog(ctx, &login, r, &required)
+		assertProblem(t, err, "READ_TIMEOUT")
+		if !strings.Contains(err.Error(), "原查询已发送") || !strings.Contains(err.Error(), "未使用本次结果") {
+			t.Fatal("post-query timeout lost the original request state")
+		}
+		start := time.Now()
+		check(t.Context(), "READ_QUEUE_FULL")
+		if time.Since(start) != maxReadWait {
+			t.Fatal("directory wait exceeded or ignored the local queue budget")
+		}
+		// The writer leaves no cache. An expired waiter cannot fetch a new one.
+		login.ExpiresAt = time.Now().Add(50 * time.Millisecond)
+		time.AfterFunc(100*time.Millisecond, func() { _ = writer.Unlock() })
+		check(t.Context(), "SHARE_EXPIRED")
+	})
+}
+
+func checkColdStart(t *testing.T, firstDelay time.Duration) {
+	t.Helper()
 	isolatedReadHome(t)
 	p := &policyFixture{version: accessA, stores: []string{storeA}}
 	var schemas, queries atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/openapi/ai-share/schema" {
-			schemas.Add(1)
-			// Keep the catalog in flight as the other three processes arrive.
-			<-time.After(120 * time.Millisecond)
+			if schemas.Add(1) == 1 {
+				// Keep the catalog in flight as the other three processes arrive.
+				<-time.After(firstDelay)
+			}
 		} else {
 			queries.Add(1)
 		}

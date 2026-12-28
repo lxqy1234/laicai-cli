@@ -152,14 +152,25 @@ func (g gateway) overviewCatalog(ctx context.Context, c *credential, r bi.Reques
 	if v, ok := reuse(); ok {
 		return v, nil
 	}
-	// Share only a successful directory fill, never results. The file and
-	// short lock are optional: old servers and unwritable caches still work.
+	// Share only a successful directory fill, never results. A missing or
+	// unwritable cache can be bypassed, but a busy writer cannot: releasing
+	// every waiter to BI on timeout multiplies an already slow preflight.
 	lockPath := g.overviewFile + ".lock"
 	if g.overviewFile != "" && regularOrAbsent(lockPath) {
 		lock := flock.New(lockPath)
-		wait, cancel := context.WithTimeout(ctx, time.Second)
-		locked, _ := lock.TryLockContext(wait, 10*time.Millisecond)
+		wait, cancel := context.WithTimeout(ctx, maxReadWait)
+		locked, err := lock.TryLockContext(wait, 10*time.Millisecond)
 		cancel()
+		if err == context.Canceled || err == context.DeadlineExceeded {
+			failure := readWaitError(ctx)
+			failure.Recovery.Stage = "schema"
+			if required != nil {
+				failure.Message = "原查询已发送，但未能完成权限目录复核，未使用本次结果。"
+			} else if ctx.Err() == nil {
+				failure.Message = "等待本机目录校验超时，未发出新请求。请稍后再查。"
+			}
+			return catalogReply{}, failure
+		}
 		if locked {
 			defer lock.Unlock()
 			if v, ok := reuse(); ok {
@@ -170,7 +181,11 @@ func (g gateway) overviewCatalog(ctx context.Context, c *credential, r bi.Reques
 	if err := ctx.Err(); err != nil {
 		return catalogReply{}, networkProblem(err)
 	}
-	if failure := pausedRead(time.Now()); failure != nil {
+	now := time.Now()
+	if !now.Before(c.ExpiresAt) {
+		return catalogReply{}, newProblem(3, "SHARE_EXPIRED", "个人凭证已到期，请运行 laicai-cli auth login。")
+	}
+	if failure := pausedRead(now); failure != nil {
 		return catalogReply{}, failure
 	}
 	v, err := g.readCatalog(ctx, c, true)
