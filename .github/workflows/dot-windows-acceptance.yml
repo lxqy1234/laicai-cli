@@ -13,9 +13,14 @@ jobs:
       run:
         shell: pwsh
     steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
+      - name: Clone exact public test branch without credentials
+        run: |
+          $env:GIT_TERMINAL_PROMPT = '0'
+          git -c credential.helper= clone --depth 1 --single-branch --branch dot/windows-acceptance-20261228 https://github.com/lxqy1234/laicai-cli.git .
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $actual = (git rev-parse HEAD).Trim()
+          if ($actual -ne $env:GITHUB_SHA) { throw 'checkout commit mismatch' }
+          Write-Output "Verified checked-out commit: $actual"
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
