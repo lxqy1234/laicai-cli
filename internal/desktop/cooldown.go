@@ -31,6 +31,26 @@ func cachePath(name string) string {
 
 func pausePath() string { return cachePath("read-pause") }
 
+// A reader must not mistake an in-progress replacement for an empty cache.
+// Use the same persistent lock for both sides; never hold it across HTTP.
+func lockPause(path string, exclusive bool) *flock.Flock {
+	name := path + ".lock"
+	if path == "" || !regularOrAbsent(name) {
+		return nil
+	}
+	lock := flock.New(name)
+	try := lock.TryRLockContext
+	if exclusive {
+		try = lock.TryLockContext
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	if ok, err := try(ctx, 5*time.Millisecond); err != nil || !ok {
+		return nil
+	}
+	return lock
+}
+
 func (p readPause) reason() string {
 	switch {
 	case p.Code == "RATE_LIMITED" && p.Status == 429:
@@ -69,7 +89,23 @@ func loadPause(path string, now time.Time) readPause {
 }
 
 func pausedRead(now time.Time) *Problem {
-	p := loadPause(pausePath(), now)
+	path := pausePath()
+	if path == "" {
+		return gateUnavailable
+	}
+	// Before the first pause there is no writer or record. Keep normal
+	// reads free of lock creation, including on a fresh user profile.
+	if _, err := os.Lstat(path); os.IsNotExist(err) {
+		if _, err := os.Lstat(path + ".lock"); os.IsNotExist(err) {
+			return nil
+		}
+	}
+	lock := lockPause(path, false)
+	if lock == nil {
+		return localFailure(1, "READ_GATE_UNAVAILABLE", "无法核对本机暂停状态，已停止后续请求。请稍后再试，或检查缓存目录权限。", "check_local", 0)
+	}
+	p := loadPause(path, now)
+	_ = lock.Unlock()
 	if p.Code == "" {
 		return nil
 	}
@@ -85,7 +121,7 @@ func pausedRead(now time.Time) *Problem {
 }
 
 // Never mask the real failure with an error writing the optional local cache.
-// Serialize only writers; a slower short backoff must not shorten a longer one.
+// Serialize writers; a slower short backoff must not shorten a longer one.
 func savePause(failure *Problem, now time.Time, manualDelay int) bool {
 	r := failure.Recovery
 	if r == nil || (r.Action != "wait" && r.Action != "contact_admin") {
@@ -110,10 +146,8 @@ func savePause(failure *Problem, now time.Time, manualDelay int) bool {
 	if path == "" || os.MkdirAll(filepath.Dir(path), 0700) != nil {
 		return false
 	}
-	lock := flock.New(path + ".lock")
-	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
-	defer cancel()
-	if acquired, err := lock.TryLockContext(ctx, 5*time.Millisecond); err != nil || !acquired {
+	lock := lockPause(path, true)
+	if lock == nil {
 		return false
 	}
 	defer lock.Unlock()

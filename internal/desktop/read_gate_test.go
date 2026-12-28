@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gofrs/flock"
 	"github.com/lxqy1234/laicai-cli/internal/bi"
 )
 
@@ -57,8 +58,13 @@ func TestConcurrentReadProcesses(t *testing.T) {
 			return
 		}
 		assertProblem(t, err, want)
-		if p, ok := err.(*Problem); ok && p.Recovery != nil && p.Recovery.Local {
-			fmt.Println("stopped locally")
+		if p, ok := err.(*Problem); ok && p.Recovery != nil {
+			if p.Recovery.PauseNotShared {
+				t.Fatalf("failed to share %s at %s", p.Code, p.Recovery.Stage)
+			}
+			if p.Recovery.Local {
+				fmt.Println("stopped locally")
+			}
 		}
 		return
 	}
@@ -161,6 +167,45 @@ func TestConcurrentReadProcesses(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// Model a peer between receiving a limiting response and publishing the
+// pause. A missing record is not permission to read while a writer is active.
+func TestReadDuringPausePublication(t *testing.T) {
+	var requests atomic.Int32
+	c := clientForTest(t, func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		sendCatalog(w)
+	})
+	saveTestReader(t, c)
+	if err := os.MkdirAll(filepath.Dir(pausePath()), 0700); err != nil {
+		t.Fatal(err)
+	}
+	writer := flock.New(pausePath() + ".lock")
+	if locked, err := writer.TryLock(); err != nil || !locked {
+		t.Fatalf("hold pause writer: %v", err)
+	}
+	defer writer.Unlock()
+
+	_, err := c.Schema(t.Context())
+	if n := requests.Load(); n != 0 {
+		t.Fatalf("sent %d catalog request(s) while pause writer held the lock", n)
+	}
+	assertProblem(t, err, "READ_GATE_UNAVAILABLE")
+	if p, ok := err.(*Problem); !ok || p.Recovery == nil || !p.Recovery.Local || p.Recovery.HTTPStatus != 0 {
+		t.Fatal("lock contention must be reported as local, not a server response")
+	}
+	if err := writer.Unlock(); err != nil {
+		t.Fatal(err)
+	}
+	if !savePause(newProblem(6, "RATE_LIMITED", "limit").withRecovery(429, "wait", 30), time.Now(), 0) {
+		t.Fatal("failed to publish pause")
+	}
+	_, err = c.Schema(t.Context())
+	assertProblem(t, err, "RATE_LIMITED")
+	if requests.Load() != 0 {
+		t.Fatal("ignored published pause")
 	}
 }
 
