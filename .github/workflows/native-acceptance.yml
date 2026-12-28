@@ -79,3 +79,7 @@ jobs:
       - name: Repeat reads during signed upgrade and rollback builds
         if: "!cancelled() && steps.ready.outcome == 'success'"
         run: node .github/windows-check.cjs overlap
+
+      - name: Verify read admission during a fresh native build
+        if: "!cancelled() && steps.ready.outcome == 'success'"
+        run: node .github/windows-check.cjs cold

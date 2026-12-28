@@ -1,7 +1,6 @@
 package desktop
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,8 +9,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"time"
-
-	"github.com/gofrs/flock"
 )
 
 // WorkBuddy can invoke a new process for every turn. This advisory, device-local
@@ -33,10 +30,15 @@ func cachePath(name string) string {
 
 func pausePath() string { return cachePath("read-pause") }
 
+const (
+	pauseLockBudget = 200 * time.Millisecond
+	pauseLockPoll   = 5 * time.Millisecond
+)
+
 // Diagnostic branch only. The worker records bounded stage timings in memory.
 var pauseEvent = func(string, time.Time, error) {}
 
-func releaseTimed(lock *flock.Flock, mode string, started time.Time) {
+func releaseTimed(lock *pauseLock, mode string, started time.Time) {
 	end := time.Now()
 	err := lock.Unlock()
 	pauseEvent(mode+"unlock", end, err)
@@ -45,7 +47,7 @@ func releaseTimed(lock *flock.Flock, mode string, started time.Time) {
 
 // A reader must not mistake an in-progress replacement for an empty cache.
 // Use the same persistent lock for both sides; never hold it across HTTP.
-func lockPause(path string, exclusive bool) *flock.Flock {
+func lockPause(path string, exclusive bool) *pauseLock {
 	started := time.Now()
 	mode := "r"
 	if exclusive {
@@ -57,19 +59,10 @@ func lockPause(path string, exclusive bool) *flock.Flock {
 		return nil
 	}
 	pauseEvent(mode+"stat", started, nil)
-	lock := flock.New(name)
-	try := lock.TryRLockContext
-	if exclusive {
-		try = lock.TryLockContext
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
-	defer cancel()
 	started = time.Now()
-	if ok, err := try(ctx, 5*time.Millisecond); err != nil || !ok {
-		if err == nil {
-			err = context.DeadlineExceeded
-		}
-		pauseEvent(mode+"lock", started, err)
+	lock := acquirePauseLock(name, exclusive)
+	if lock == nil {
+		pauseEvent(mode+"lock", started, os.ErrInvalid)
 		return nil
 	}
 	pauseEvent(mode+"lock", started, nil)
@@ -187,7 +180,16 @@ func savePause(failure *Problem, now time.Time, manualDelay int) bool {
 	if lock == nil {
 		return false
 	}
-	defer releaseTimed(lock, "w", time.Now())
+	var temp string
+	held := time.Now()
+	defer func() {
+		releaseTimed(lock, "w", held)
+		if temp != "" {
+			start := time.Now()
+			cleanupErr := os.Remove(temp)
+			pauseEvent("cleanup", start, cleanupErr)
+		}
+	}()
 	// Concurrent responses can arrive out of order. A "wait" response
 	// never supersedes a manual intervention or shortens a longer hold.
 	started = time.Now()
@@ -209,21 +211,18 @@ func savePause(failure *Problem, now time.Time, manualDelay int) bool {
 	if err != nil {
 		return false
 	}
-	defer func() {
-		start := time.Now()
-		err := os.Remove(f.Name())
-		if os.IsNotExist(err) {
-			err = nil
-		}
-		pauseEvent("cleanup", start, err)
-	}()
+	temp = f.Name()
 	started = time.Now()
 	err = json.NewEncoder(f).Encode(p)
 	pauseEvent("encode", started, err)
 	started = time.Now()
 	closeErr := f.Close()
 	pauseEvent("close", started, closeErr)
-	return err == nil && closeErr == nil && replacePause(f.Name(), path) == nil
+	if err != nil || closeErr != nil || replacePause(temp, path) != nil {
+		return false
+	}
+	temp = ""
+	return true
 }
 
 // Windows can return access denied when a reader lacks delete sharing.

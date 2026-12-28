@@ -2,13 +2,16 @@
 // Acceptance branch only. Do not stream test or child stdout to Actions.
 const { spawn } = require('node:child_process')
 const { createInterface } = require('node:readline')
+const { mkdtempSync, rmSync } = require('node:fs')
+const { join } = require('node:path')
+const { tmpdir } = require('node:os')
 const { platform, arch } = require('node:process')
 const phase = process.argv[2]
-if (platform !== 'win32' || arch !== 'x64' || !['full', 'quiet', 'overlap'].includes(phase)) process.exit(2)
+if (platform !== 'win32' || arch !== 'x64' || !['full', 'quiet', 'overlap', 'cold'].includes(phase)) process.exit(2)
 
 const status = { OK: 200, PAYMENT_REQUIRED: 402, RATE_LIMITED: 429, BI_QUERY_BUSY: 503 }
 const family = { TestConcurrentReadProcesses: 'same', TestWindowsSerialReadProcesses: 'serial', TestWindowsMixedReadProcesses: 'mixed' }
-const focus = [...Object.keys(family), 'TestWindowsPauseFileInUse', 'TestFullDayPauseDuringPublication',
+const focus = [...Object.keys(family), 'TestWindowsPauseLockCompatibility', 'TestWindowsPauseFileInUse', 'TestFullDayPauseDuringPublication',
   'TestReadDuringPausePublication', 'TestReadPauseAcrossProcesses', 'TestReadPauseDeadlineConcurrentAndCorrupt',
   'TestConcurrentManualPauseTakesPriority', 'TestPauseWriteFailureKeepsOriginalServiceAdvice']
 const full = ['TestReadOnlyFirstInstall', 'TestReadOnlyAgentRoot', 'TestLauncherCopyReleasesSourceBeforeMoveAndRemoval',
@@ -99,7 +102,7 @@ async function suite(kind, count, extra, expected) {
         if (groups[label]?.pass !== count || groups[label]?.counts.missing) ok = false
       }
     }
-    for (const step of ['mkdir','rstat','wstat','rlock','wlock','rhold','whold','runlock','wunlock',
+    for (const step of ['mkdir','rstat','wstat','rlock','wlock','open','acquire','rhold','whold','runlock','wunlock',
       'wload','rload','create','encode','close','rename','retry','covered','cleanup']) {
       const t = slow(all, step)
       if (t.length) samples[step] = [t.length,pct(t,50),pct(t,95),pct(t,100)]
@@ -112,11 +115,29 @@ async function suite(kind, count, extra, expected) {
   emit({kind, exit, ok, total, failures, missing, skips, invalidLines, compiler})
   if (!ok) process.exitCode = 1
 }
+// Reproduce the cold build of a native installer fixture, independently of
+// the warmed Go cache used by the test binaries. No module downloads.
+async function coldBuild() {
+  const dir = mkdtempSync(join(tmpdir(), 'cli-cold-'))
+  try {
+    const start = Date.now()
+    const go = spawn('go', ['build','-trimpath','-buildvcs=false','-o',join(dir,'check.exe'),'./cmd/laicai-cli'],
+      {stdio:'ignore', env:{...process.env, GOCACHE:join(dir,'cache')}})
+    const exit = await new Promise(resolve => {
+      go.once('error', () => resolve(-1))
+      go.once('close', code => resolve(code))
+    })
+    intervals.build.push([start,Date.now()])
+    emit({kind:'coldBuild', exit, durationMs:Date.now()-start})
+    if (exit !== 0) process.exitCode = 1
+  } finally { rmSync(dir, {recursive:true, force:true, maxRetries:3}) }
+}
 ;(async () => {
   if (phase === 'full') {
     await suite('all',1,['-skip=^TestNativeVaultRoundTrip$','./...'],[...full,...focus])
   } else {
     const jobs = []
+    if (phase === 'cold') jobs.push(coldBuild())
     if (phase === 'overlap') {
       jobs.push(suite('builder',4,['-run=^TestSignedUpgradeAndRollbackWhileInUse$', './internal/install'],['TestSignedUpgradeAndRollbackWhileInUse']))
     }
@@ -126,5 +147,5 @@ async function suite(kind, count, extra, expected) {
   const {read,build} = intervals
   const overlap = read.filter(([a,b]) => build.some(([c,d]) => a < d && c < b)).length
   emit({readSuites:read.length, builds:build.length, overlappingReadSuites:overlap})
-  if (phase === 'overlap' && !overlap) process.exitCode = 1
+  if (['overlap','cold'].includes(phase) && !overlap) process.exitCode = 1
 })().catch(() => { emit({error:'DRIVER'}); process.exitCode = 1 })
