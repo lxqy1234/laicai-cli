@@ -1,7 +1,6 @@
 package desktop
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,8 +9,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"time"
-
-	"github.com/gofrs/flock"
 )
 
 // WorkBuddy can invoke a new process for every turn. This advisory, device-local
@@ -33,24 +30,19 @@ func cachePath(name string) string {
 
 func pausePath() string { return cachePath("read-pause") }
 
+const (
+	pauseLockBudget = 200 * time.Millisecond
+	pauseLockPoll   = 5 * time.Millisecond
+)
+
 // A reader must not mistake an in-progress replacement for an empty cache.
 // Use the same persistent lock for both sides; never hold it across HTTP.
-func lockPause(path string, exclusive bool) *flock.Flock {
+func lockPause(path string, exclusive bool) *pauseLock {
 	name := path + ".lock"
 	if path == "" || !regularOrAbsent(name) {
 		return nil
 	}
-	lock := flock.New(name)
-	try := lock.TryRLockContext
-	if exclusive {
-		try = lock.TryLockContext
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
-	defer cancel()
-	if ok, err := try(ctx, 5*time.Millisecond); err != nil || !ok {
-		return nil
-	}
-	return lock
+	return acquirePauseLock(name, exclusive)
 }
 
 func (p readPause) reason() string {
@@ -155,7 +147,15 @@ func savePause(failure *Problem, now time.Time, manualDelay int) bool {
 	if lock == nil {
 		return false
 	}
-	defer lock.Unlock()
+	var temp string
+	defer func() {
+		_ = lock.Unlock()
+		// A successful rename consumed the temporary file. Never hold the
+		// writer lock while cleaning up a failed, private write.
+		if temp != "" {
+			_ = os.Remove(temp)
+		}
+	}()
 	// Concurrent responses can arrive out of order. A "wait" response
 	// never supersedes a manual intervention or shortens a longer hold.
 	previous := loadPause(path, time.Now())
@@ -172,10 +172,14 @@ func savePause(failure *Problem, now time.Time, manualDelay int) bool {
 	if err != nil {
 		return false
 	}
-	defer os.Remove(f.Name())
+	temp = f.Name()
 	err = json.NewEncoder(f).Encode(p)
 	closeErr := f.Close()
-	return err == nil && closeErr == nil && replacePause(f.Name(), path) == nil
+	if err != nil || closeErr != nil || replacePause(temp, path) != nil {
+		return false
+	}
+	temp = ""
+	return true
 }
 
 // Windows can return access denied when a reader lacks delete sharing.
