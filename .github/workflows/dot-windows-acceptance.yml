@@ -1,4 +1,4 @@
-name: One-time Windows compatibility acceptance
+name: One-time Windows compatibility acceptance - install diagnostics
 on:
   push:
     branches: ['dot/windows-acceptance-20261228']
@@ -6,204 +6,85 @@ on:
 permissions:
   contents: read
 jobs:
-  windows-native:
+  windows-native-install:
     runs-on: windows-2025
-    timeout-minutes: 20
+    timeout-minutes: 10
     defaults:
       run:
         shell: pwsh
     steps:
       - name: Clone exact public test branch without credentials
         run: |
-          $env:GIT_TERMINAL_PROMPT = '0'
+          $env:GIT_TERMINAL_PROMPT='0'
           git -c credential.helper= clone --depth 1 --single-branch --branch dot/windows-acceptance-20261228 https://github.com/lxqy1234/laicai-cli.git .
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $actual = (git rev-parse HEAD).Trim()
-          if ($actual -ne $env:GITHUB_SHA) { throw 'checkout commit mismatch' }
+          if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
+          $actual=(git rev-parse HEAD).Trim()
+          if($actual -ne $env:GITHUB_SHA){throw 'checkout commit mismatch'}
           Write-Output "Verified checked-out commit: $actual"
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
           cache: false
-      - name: Native build, offline commands, synthetic OS credentials and preflight
+      - name: Isolated install failure diagnosis and signed release preflight
         run: |
-          $ErrorActionPreference = 'Stop'
-          $PSNativeCommandUseErrorActionPreference = $false
-          [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new()
-          $OutputEncoding = [Console]::OutputEncoding
-          $test = Join-Path $env:RUNNER_TEMP ('laicai-acceptance-' + [guid]::NewGuid().ToString('N'))
-          New-Item -ItemType Directory -Path $test | Out-Null
-          $exe = Join-Path $test 'laicai-cli.exe'
-          $script:failed = 0
-          function Result([string]$Name,[string]$Status,[int]$Code,[string]$Evidence) {
-            if($Status -eq 'FAIL') { $script:failed++ }
-            Write-Output "RESULT|$Name|$Status|$Code|$Evidence"
-            Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Value "| $Name | $Status | $Code | $Evidence |" -Encoding utf8
-          }
-          function Native([string]$Name,[string]$Program,[string[]]$Argv,[int]$Expected=0,[string]$Pattern='') {
-            $out = (& $Program @Argv 2>&1 | Out-String)
-            $code = $LASTEXITCODE
-            $ok = ($code -eq $Expected -and ($Pattern -eq '' -or $out -match $Pattern))
-            Result $Name $(if($ok){'PASS'}else{'FAIL'}) $code "expected exit $Expected; output assertion=$ok"
-          }
-          function JsonMode([string]$Name,[string[]]$Argv,[string]$Mode) {
-            $out = (& $exe @Argv 2>&1 | Out-String)
-            $code = $LASTEXITCODE
-            $ok = $false
-            try {$data=$out|ConvertFrom-Json; $ok=($code -eq 0 -and $data.ok -eq $true -and $data.mode -eq $Mode)}catch {}
-            Result $Name $(if($ok){'PASS'}else{'FAIL'}) $code "JSON mode=$Mode verified=$ok"
-          }
-          try {
-            Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Value @('## Windows Server native, synthetic/offline only','| Case | Status | Exit | Evidence |','|---|---|---:|---|') -Encoding utf8
-            $os = Get-CimInstance Win32_OperatingSystem
-            Write-Output ("OS: "+$os.Caption+"; version="+$os.Version+"; build="+$os.BuildNumber+"; arch="+$os.OSArchitecture)
-            Write-Output ("PowerShell="+$PSVersionTable.PSVersion.ToString())
-            Write-Output ("Source checkout: "+(git rev-parse HEAD))
-            go version
-            go env GOOS GOARCH
-            node --version
-            npm --version
-            $goTest=(& go test ./... 2>&1|Out-String);$gCode=$LASTEXITCODE
-            $pkgRows=($goTest -split '\r?\n' | Where-Object {$_ -match '^(ok\s|FAIL\s|\?\s).*github\.com/lxqy1234/laicai-cli'})
-            $pkgRows|ForEach-Object {Write-Output $_}
-            Result 'go test ./...' $(if($gCode -eq 0){'PASS'}else{'FAIL'}) $gCode 'native Windows Go suite; package summaries above'
-            Native 'go vet ./...' 'go' @('vet','./...')
-            Native 'node installer unit tests' 'node' @('--test','bootstrap/install.test.cjs')
-            Native 'native Go build' 'go' @('build','-o',$exe,'./cmd/laicai-cli')
-            if(-not (Test-Path -LiteralPath $exe)){throw 'native binary missing'}
-            # Run in fresh, disposable synthetic Windows home. Do not print its path.
-            $homeDir = Join-Path $test '中文 空格 home'
-            $local = Join-Path $homeDir 'Local AppData'
-            $roaming = Join-Path $homeDir 'Roaming'
-            $codex = Join-Path $homeDir '.codex'
-            New-Item -ItemType Directory -Path $homeDir,$local,$roaming,$codex -Force | Out-Null
-            $env:USERPROFILE=$homeDir
-            $env:HOME=$homeDir
-            $env:LOCALAPPDATA=$local
-            $env:APPDATA=$roaming
-            $env:CODEX_HOME=$codex
-            $env:npm_config_cache=Join-Path $test 'npm-cache'
-            Native 'version' $exe @('--version') 0 'laicai-cli 2\.'
-            Native 'help' $exe @('--help')
-            Native 'CMD version' 'cmd.exe' @('/d','/c',('"' + $exe + '" --version')) 0 'laicai-cli 2\.'
-            JsonMode 'doctor' @('doctor') 'offline'
-            JsonMode 'schema demo' @('schema','realtime','--demo') 'demo'
-            JsonMode 'operations demo JSON' @('operations','+overview','--demo','--format','json') 'demo'
-            JsonMode 'query demo' @('query','realtime','--demo') 'demo'
-            JsonMode 'dry-run' @('operations','+overview','--month','2026-11','--dry-run') 'dry-run'
-            JsonMode 'skills list' @('skills','list') 'offline'
-            Native 'Chinese table' $exe @('operations','+overview','--demo','--format','table') 0 '示例甲店'
-            Native 'invalid argument' $exe @('operations','+overview','--demo','--month','invalid') 2
-            Native 'demo out of scope' $exe @('query','realtime','--demo','--store-ids','00000000-0000-4000-8000-000000000099') 4
-            Native 'demo missing window' $exe @('query','realtime','--demo','--month','2000-01') 5
-            # Never run live requests unless status explicitly proves no stored credential.
-            $statusRaw=(& $exe auth status 2>&1|Out-String);$statusExit=$LASTEXITCODE
-            $empty=$false
-            try{$st=$statusRaw|ConvertFrom-Json;$empty=($statusExit -eq 0 -and $st.status -eq 'not_connected' -and $null -eq $st.account)}catch{}
-            Result 'auth status fresh Windows' $(if($empty){'PASS'}elseif($statusRaw -match 'KEYRING_UNAVAILABLE'){'BLOCKED'}else{'FAIL'}) $statusExit "empty credential namespace=$empty"
-            if($empty){
-              Native 'whoami unauthenticated guard' $exe @('whoami') 3 'LOGIN_REQUIRED'
-              Native 'schema unauthenticated guard' $exe @('schema') 3 'LOGIN_REQUIRED'
-            }else{
-              Result 'whoami/schema guard' 'NOT_RUN' -1 'not proven empty; no live command executed'
+          $ErrorActionPreference='Stop'
+          $PSNativeCommandUseErrorActionPreference=$false
+          [Console]::OutputEncoding=[System.Text.UTF8Encoding]::new()
+          $OutputEncoding=[Console]::OutputEncoding
+          $root=Join-Path $env:RUNNER_TEMP ('laicai-install-diag-'+[guid]::NewGuid().ToString('N'))
+          New-Item -ItemType Directory -Path $root | Out-Null
+          $originalHome=$env:USERPROFILE
+          $tempRoot=$env:RUNNER_TEMP
+          $repoRoot=$env:GITHUB_WORKSPACE
+          function Redact([string]$s){
+            foreach($x in @($root,$tempRoot,$repoRoot,$originalHome)){
+              if($x){$s=$s -replace [regex]::Escape($x),'[TEST_PATH]'}
             }
-            $doc=(& $exe doctor 2>&1|Out-String)|ConvertFrom-Json
-            if($doc.signerConfigured -eq $false){Native 'auth login development guard' $exe @('auth','login') 3 'SIGNER_NOT_CONFIGURED'}
-            else{Result 'auth login development guard' 'NOT_RUN' -1 'signer configured; no browser or BI called'}
-            # Source install into isolated HOME and actual Windows launcher.
-            Native 'source install preview' $exe @('install','--dry-run','--agent','codex')
-            Native 'source install' $exe @('install','--yes','--agent','codex')
-            $entry=Join-Path $local 'Laicai\bin\laicai-cli.exe'
-            if(Test-Path -LiteralPath $entry){
-              Native 'installed exe Chinese path no PATH' $entry @('--version') 0 'laicai-cli 2\.'
-              Native 'installed skill directory query' $entry @('skills','list','--agent','codex') 0 'laicai-operations'
-              $u=(& $entry update --check 2>&1|Out-String);$uc=$LASTEXITCODE
-              $ust=if($uc -eq 0){'PASS'}elseif($u -match 'UNSUPPORTED_PLATFORM|DOWNLOAD_FAILED|RELEASE_KEY_MISSING|INVALID_RELEASE'){'BLOCKED'}else{'FAIL'}
-              Result 'official update check only' $ust $uc 'no update applied; signed release metadata only'
-            }else{Result 'installed launcher' 'BLOCKED' -1 'source install did not produce entry'}
-            $n=(& npx.cmd -y --strict-ssl=true --ignore-scripts 'https://github.com/lxqy1234/laicai-cli/releases/download/v2.0.0/laicai-install.tgz' --dry-run --cli-only 2>&1|Out-String)
-            $nc=$LASTEXITCODE
-            $nReason=if($n -match '当前平台|UNSUPPORTED_PLATFORM|尚未通过验收|不支持桌面安装'){'unsupported platform'}elseif($n -match 'EAI_AGAIN|ETIMEDOUT|CERT|DOWNLOAD_FAILED'){'network/certificate'}elseif($n -match '签名|INTEGRITY'){'integrity refusal'}else{'other or successful'}
-            Result 'official npx preflight' $(if($nc -eq 0){'PASS'}else{'BLOCKED'}) $nc "strict TLS; dry run; reason=$nReason; no release"
-            # Real Windows Credential Manager via go-keyring, unique non-production service.
-            # Random synthetic secret passed through stdin and never printed or put in args/env/files.
-            $probeSource=Join-Path $test 'keyring-probe.go'
-            @'
-          package main
-          import ("os";"io";"strings";"errors";"github.com/zalando/go-keyring")
-          func main(){
-            if len(os.Args)!=3 {os.Exit(9)}
-            op,service:=os.Args[1],os.Args[2]
-            account:="合成凭据 !#"
-            value,_:=io.ReadAll(os.Stdin)
-            expected:=strings.TrimRight(string(value),"\r\n")
-            var err error
-            switch op {
-            case "set": err=keyring.Set(service,account,expected)
-            case "get": var got string; got,err=keyring.Get(service,account); if err==nil && got!=expected {err=errors.New("mismatch")}
-            case "delete": err=keyring.Delete(service,account)
-            case "missing": _,err=keyring.Get(service,account); if errors.Is(err,keyring.ErrNotFound) {err=nil}else{err=errors.New("unexpected")}
-            default: os.Exit(9)
-            }
-            if err!=nil {os.Exit(1)}
+            $s=$s -replace '(?i)https?://[^\s''"]+','[URL]'
+            return $s
           }
-          '@ | Set-Content -LiteralPath $probeSource -Encoding utf8
-            $probe=Join-Path $test 'keyring-probe.exe'
-            Native 'build actual keyring probe' 'go' @('build','-o',$probe,$probeSource)
-            if (Test-Path -LiteralPath $probe){
-              $service='laicai-acceptance-synthetic-'+[guid]::NewGuid().ToString('N')
-              $token=[guid]::NewGuid().ToString('N')+'中文!#%';$updated=$token+'-更新'
-              try{
-                foreach($spec in @(@('set',$token,'keyring set'),@('get',$token,'keyring cross-process get'),@('set',$updated,'keyring update'),@('get',$updated,'keyring cross-process updated get'))){
-                  $null=$spec[1] | & $probe $spec[0] $service 2>&1
-                  $pc=$LASTEXITCODE
-                  Result $spec[2] $(if($pc -eq 0){'PASS'}else{'FAIL'}) $pc 'actual Windows API; synthetic-only data'
-                }
-              } finally {
-                $null='' | & $probe delete $service 2>&1; $pc=$LASTEXITCODE
-                Result 'keyring delete' $(if($pc -eq 0){'PASS'}else{'FAIL'}) $pc 'temporary service cleanup'
-                $null='' | & $probe missing $service 2>&1; $pc=$LASTEXITCODE
-                Result 'keyring absence after deletion' $(if($pc -eq 0){'PASS'}else{'FAIL'}) $pc 'actual Windows API'
-                $token=$null;$updated=$null
+          function Code([string]$raw){
+            try{$d=$raw|ConvertFrom-Json; if($d.error.code){return ($d.error.code+' '+(Redact $d.error.message))}}catch{}
+            $lines=$raw -split '\r?\n' | Where-Object {$_ -match '当前平台|不支持|未发布|未通过验收|签名|校验|^npm error code|^npm error errno'}
+            return (($lines | ForEach-Object {Redact $_}) -join '; ')
+          }
+          $fail=0
+          try{
+            $out=(& go test -v ./internal/install 2>&1|Out-String);$rc=$LASTEXITCODE
+            Write-Output "INSTALL_PACKAGE_TEST_EXIT=$rc"
+            foreach($line in ($out -split '\r?\n')){
+              if($line -match '--- (PASS|FAIL):|[a-z_]+_test\.go:\d+:|^FAIL\s|^panic:'){
+                Write-Output (Redact $line)
               }
             }
-            # CPU/elapsed baseline: real process spawn and wait. No live BI traffic.
-            function Bench([string]$Name,[string[]]$ArgsList,[int]$Parallel,[int]$Count){
-              $times=@(); $cpus=@(); $peaks=@(); $bad=0
-              for($i=0;$i -lt $Count;$i+=$Parallel){
-                $ps=@()
-                for($j=0;$j -lt [Math]::Min($Parallel,$Count-$i);$j++){
-                  $stdout=Join-Path $test "bench-$i-$j.txt";$stderr=Join-Path $test "bench-$i-$j.err"
-                  $ps+=Start-Process -FilePath $exe -ArgumentList $ArgsList -PassThru -NoNewWindow -RedirectStandardOutput $stdout -RedirectStandardError $stderr
-                }
-                foreach($proc in $ps){
-                  if(-not $proc.WaitForExit(20000)){$proc.Kill();$bad++;continue}
-                  if($proc.ExitCode -ne 0){$bad++}
-                  try{
-                    $times+=($proc.ExitTime-$proc.StartTime).TotalMilliseconds
-                    $cpus+=$proc.TotalProcessorTime.TotalMilliseconds
-                    $peaks+=$proc.PeakWorkingSet64
-                  }catch{}
-                  $proc.Dispose()
-                }
+            if($rc -ne 0){$fail++}
+            $exe=Join-Path $root 'laicai-cli.exe'
+            & go build -o $exe ./cmd/laicai-cli
+            if($LASTEXITCODE -ne 0){throw 'build failed'}
+            foreach($variant in @('ASCII-cli','中文 空格-cli','ASCII-Codex','中文 空格-Codex')){
+              $h=Join-Path $root $variant
+              $l=Join-Path $h 'Local'
+              $a=Join-Path $h 'Roaming'
+              New-Item -ItemType Directory -Path $h,$l,$a -Force|Out-Null
+              $env:USERPROFILE=$h;$env:HOME=$h;$env:LOCALAPPDATA=$l;$env:APPDATA=$a
+              $env:CODEX_HOME=Join-Path $h '.codex'
+              $argv=@('install','--yes')
+              if($variant -match 'Codex'){
+                New-Item -ItemType Directory -Path $env:CODEX_HOME -Force|Out-Null
+                $argv+=@('--agent','codex')
               }
-              $sort=@($times|Sort-Object)
-              if($sort.Count -gt 0){
-                $p50=$sort[[int][Math]::Max(0,[Math]::Ceiling(.50*$sort.Count)-1)]
-                $p95=$sort[[int][Math]::Max(0,[Math]::Ceiling(.95*$sort.Count)-1)]
-                $max=$sort[-1]
-                $cpu=($cpus|Measure-Object -Sum).Sum;$rss=($peaks|Measure-Object -Maximum).Maximum
-                $ev="n=$Count measured=$($sort.Count) parallel=$Parallel failures=$bad P50ms=$([Math]::Round($p50,2)) P95ms=$([Math]::Round($p95,2)) maxms=$([Math]::Round($max,2)) CPUms=$cpu peakRSSbytes=$rss"
-              }else{$ev="n=$Count parallel=$Parallel failures=$bad timing unavailable"}
-              Result $Name $(if($bad -eq 0 -and $sort.Count -eq $Count){'PASS'}elseif($bad -eq 0){'BLOCKED'}else{'FAIL'}) $bad $ev
+              $raw=(& $exe @argv 2>&1|Out-String);$c=$LASTEXITCODE
+              $entry=Join-Path $l 'Laicai\bin\laicai-cli.exe'
+              $state=Join-Path $l 'Laicai\state.json'
+              $pending=Join-Path $l 'Laicai\transaction.json'
+              Write-Output "INSTALL|$variant|exit=$c|entry=$(Test-Path -LiteralPath $entry)|state=$(Test-Path -LiteralPath $state)|transaction=$(Test-Path -LiteralPath $pending)|$(Code $raw)"
+              if($c -eq 0 -and (Test-Path -LiteralPath $entry)){
+                $null=& $entry --version;Write-Output "INSTALLED_VERSION_EXIT=$LASTEXITCODE"
+              }else{$fail++}
             }
-            Bench 'version 30' @('--version') 1 30
-            Bench 'doctor 30' @('doctor') 1 30
-            foreach($p in @(1,4,8,16)){Bench "demo concurrency $p" @('query','realtime','--demo') $p 32}
-            Result 'real BI authorization/query' 'NOT_RUN' -1 'explicitly excluded; no real identity'
-            Result 'Windows desktop browser user login' 'NOT_RUN' -1 'CI not interactive desktop'
-            Result 'telemetry' 'NOT_RUN' -1 'no candidate implementation; no real identifiers read'
-          } finally {
-            Remove-Item -LiteralPath $test -Recurse -Force -ErrorAction SilentlyContinue
-          }
-          if($script:failed -gt 0){exit 1}
+            $env:npm_config_cache=Join-Path $root 'npm-cache'
+            $n=(& npx.cmd -y --strict-ssl=true --ignore-scripts 'https://github.com/lxqy1234/laicai-cli/releases/download/v2.0.0/laicai-install.tgz' --dry-run --cli-only 2>&1|Out-String);$nc=$LASTEXITCODE
+            Write-Output "NPX_PREFLIGHT_EXIT=$nc; $(Code $n)"
+            # Do not perform real install from an unsigned pack, change any release or authenticate.
+          }finally{Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue}
+          if($fail -gt 0){exit 1}
