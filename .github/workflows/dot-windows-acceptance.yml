@@ -1,4 +1,4 @@
-name: One-time Windows compatibility acceptance - install diagnostics
+name: One-time Windows compatibility acceptance - file handle root cause
 on:
   push:
     branches: ['dot/windows-acceptance-20261228']
@@ -6,7 +6,7 @@ on:
 permissions:
   contents: read
 jobs:
-  windows-native-install:
+  windows-file-handle:
     runs-on: windows-2025
     timeout-minutes: 10
     defaults:
@@ -18,73 +18,74 @@ jobs:
           $env:GIT_TERMINAL_PROMPT='0'
           git -c credential.helper= clone --depth 1 --single-branch --branch dot/windows-acceptance-20261228 https://github.com/lxqy1234/laicai-cli.git .
           if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
-          $actual=(git rev-parse HEAD).Trim()
-          if($actual -ne $env:GITHUB_SHA){throw 'checkout commit mismatch'}
-          Write-Output "Verified checked-out commit: $actual"
+          if((git rev-parse HEAD).Trim() -ne $env:GITHUB_SHA){throw 'checkout commit mismatch'}
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
           cache: false
-      - name: Isolated install failure diagnosis and signed release preflight
+      - name: Verify Windows file handle hypothesis on temporary checkout only
         run: |
           $ErrorActionPreference='Stop'
           $PSNativeCommandUseErrorActionPreference=$false
           [Console]::OutputEncoding=[System.Text.UTF8Encoding]::new()
           $OutputEncoding=[Console]::OutputEncoding
-          $root=Join-Path $env:RUNNER_TEMP ('laicai-install-diag-'+[guid]::NewGuid().ToString('N'))
-          New-Item -ItemType Directory -Path $root | Out-Null
-          $originalHome=$env:USERPROFILE
-          $tempRoot=$env:RUNNER_TEMP
-          $repoRoot=$env:GITHUB_WORKSPACE
-          function Redact([string]$s){
-            foreach($x in @($root,$tempRoot,$repoRoot,$originalHome)){
-              if($x){$s=$s -replace [regex]::Escape($x),'[TEST_PATH]'}
-            }
-            $s=$s -replace '(?i)https?://[^\s''"]+','[URL]'
-            return $s
-          }
-          function Code([string]$raw){
-            try{$d=$raw|ConvertFrom-Json; if($d.error.code){return ($d.error.code+' '+(Redact $d.error.message))}}catch{}
-            $lines=$raw -split '\r?\n' | Where-Object {$_ -match '当前平台|不支持|未发布|未通过验收|签名|校验|^npm error code|^npm error errno'}
-            return (($lines | ForEach-Object {Redact $_}) -join '; ')
-          }
-          $fail=0
+          $root=Join-Path $env:RUNNER_TEMP ('laicai-handle-diag-'+[guid]::NewGuid().ToString('N'))
+          New-Item -ItemType Directory -Path $root|Out-Null
           try{
-            $out=(& go test -v ./internal/install 2>&1|Out-String);$rc=$LASTEXITCODE
-            Write-Output "INSTALL_PACKAGE_TEST_EXIT=$rc"
-            foreach($line in ($out -split '\r?\n')){
-              if($line -match '--- (PASS|FAIL):|[a-z_]+_test\.go:\d+:|^FAIL\s|^panic:'){
-                Write-Output (Redact $line)
-              }
+            $source=Join-Path $root 'handle-probe.go'
+            @'
+          package main
+          import("fmt";"os";"path/filepath";"errors";"syscall")
+          func main(){
+            dir,err:=os.MkdirTemp("","laicai-synthetic-handle-");if err!=nil{os.Exit(2)};defer os.RemoveAll(dir)
+            a,b:=filepath.Join(dir,"synthetic.exe"),filepath.Join(dir,"moved.exe")
+            if os.WriteFile(a,[]byte("synthetic"),0600)!=nil{os.Exit(3)}
+            f,err:=os.Open(a);if err!=nil{os.Exit(4)}
+            err=os.Rename(a,b)
+            var eno syscall.Errno
+            errors.As(err,&eno)
+            fmt.Printf("RENAME_WHILE_GO_OPEN success=%v errno=%d\n",err==nil,eno)
+            f.Close()
+            if err==nil{os.Rename(b,a)}
+            err=os.Rename(a,b)
+            eno=0;errors.As(err,&eno)
+            fmt.Printf("RENAME_AFTER_CLOSE success=%v errno=%d\n",err==nil,eno)
+          }
+          '@|Set-Content -LiteralPath $source -Encoding utf8
+            & go run $source
+            if($LASTEXITCODE -ne 0){throw 'probe failed'}
+            # Hypothesis test, not a repository patch. Only change the working copy on the ephemeral runner.
+            $p='internal/install/manager.go'
+            $s=[System.IO.File]::ReadAllText((Resolve-Path $p)).Replace([string][char]13+[string][char]10,[string][char]10)
+            $t2=([string][char]9)*2
+            $t3=([string][char]9)*3
+            $old=@(($t2+'defer in.Close()'),($t2+'if writeFile(stage, in, 0700) != nil {'),($t3+'return nil, ErrIO'),($t2+'}')) -join [char]10
+            $new=@(($t2+'writeErr := writeFile(stage, in, 0700)'),($t2+'closeErr := in.Close()'),($t2+'if writeErr != nil || closeErr != nil {'),($t3+'return nil, ErrIO'),($t2+'}')) -join [char]10
+            if(-not $s.Contains($old)){throw 'expected original stage path not found, do not patch'}
+            [System.IO.File]::WriteAllText((Resolve-Path $p),$s.Replace($old,$new),[System.Text.UTF8Encoding]::new($false))
+            Write-Output 'TEMPORARY_DIAGNOSTIC_PATCH=close copied source handle before move; not committed'
+            $t=(& go test -v ./internal/install 2>&1|Out-String);$tc=$LASTEXITCODE
+            Write-Output "PATCHED_INSTALL_PACKAGE_TEST_EXIT=$tc"
+            foreach($line in ($t -split '\r?\n')){
+              if($line -match '^--- (PASS|FAIL):|^FAIL\s'){Write-Output $line}
+              elseif($line -match '([a-z_]+_test\.go:\d+): (无法完成写入|requires privilege)'){Write-Output ($Matches[1]+': '+$Matches[2])}
             }
-            if($rc -ne 0){$fail++}
-            $exe=Join-Path $root 'laicai-cli.exe'
+            $exe=Join-Path $root 'laicai-cli-diagnostic.exe'
             & go build -o $exe ./cmd/laicai-cli
-            if($LASTEXITCODE -ne 0){throw 'build failed'}
-            foreach($variant in @('ASCII-cli','中文 空格-cli','ASCII-Codex','中文 空格-Codex')){
-              $h=Join-Path $root $variant
-              $l=Join-Path $h 'Local'
-              $a=Join-Path $h 'Roaming'
-              New-Item -ItemType Directory -Path $h,$l,$a -Force|Out-Null
-              $env:USERPROFILE=$h;$env:HOME=$h;$env:LOCALAPPDATA=$l;$env:APPDATA=$a
-              $env:CODEX_HOME=Join-Path $h '.codex'
-              $argv=@('install','--yes')
-              if($variant -match 'Codex'){
-                New-Item -ItemType Directory -Path $env:CODEX_HOME -Force|Out-Null
-                $argv+=@('--agent','codex')
-              }
-              $raw=(& $exe @argv 2>&1|Out-String);$c=$LASTEXITCODE
-              $entry=Join-Path $l 'Laicai\bin\laicai-cli.exe'
-              $state=Join-Path $l 'Laicai\state.json'
-              $pending=Join-Path $l 'Laicai\transaction.json'
-              Write-Output "INSTALL|$variant|exit=$c|entry=$(Test-Path -LiteralPath $entry)|state=$(Test-Path -LiteralPath $state)|transaction=$(Test-Path -LiteralPath $pending)|$(Code $raw)"
-              if($c -eq 0 -and (Test-Path -LiteralPath $entry)){
-                $null=& $entry --version;Write-Output "INSTALLED_VERSION_EXIT=$LASTEXITCODE"
-              }else{$fail++}
-            }
-            $env:npm_config_cache=Join-Path $root 'npm-cache'
-            $n=(& npx.cmd -y --strict-ssl=true --ignore-scripts 'https://github.com/lxqy1234/laicai-cli/releases/download/v2.0.0/laicai-install.tgz' --dry-run --cli-only 2>&1|Out-String);$nc=$LASTEXITCODE
-            Write-Output "NPX_PREFLIGHT_EXIT=$nc; $(Code $n)"
-            # Do not perform real install from an unsigned pack, change any release or authenticate.
-          }finally{Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue}
-          if($fail -gt 0){exit 1}
+            if($LASTEXITCODE -ne 0){throw 'diagnostic candidate build failed'}
+            $h=Join-Path $root '中文 空格'
+            $l=Join-Path $h 'Local';$r=Join-Path $h 'Roaming'
+            New-Item -ItemType Directory -Path $h,$l,$r -Force|Out-Null
+            $env:HOME=$h;$env:USERPROFILE=$h;$env:LOCALAPPDATA=$l;$env:APPDATA=$r
+            $env:CODEX_HOME=Join-Path $h '.codex'
+            New-Item -ItemType Directory -Path $env:CODEX_HOME|Out-Null
+            $result=(& $exe install --yes --agent codex 2>&1|Out-String);$ic=$LASTEXITCODE
+            $entry=Join-Path $l 'Laicai\bin\laicai-cli.exe'
+            Write-Output "PATCHED_ISOLATED_INSTALL exit=$ic entry=$(Test-Path -LiteralPath $entry)"
+            if($ic -eq 0 -and (Test-Path -LiteralPath $entry)){& $entry --version;Write-Output "PATCHED_LAUNCHER_EXIT=$LASTEXITCODE"}
+            else{try{$v=$result|ConvertFrom-Json;Write-Output ("PATCHED_INSTALL_ERROR_CODE="+$v.error.code)}catch{}}
+            if($tc -ne 0 -or $ic -ne 0){exit 1}
+          }finally{
+            git restore -- internal/install/manager.go
+            Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue
+          }
