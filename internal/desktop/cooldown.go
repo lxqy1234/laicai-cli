@@ -33,13 +33,30 @@ func cachePath(name string) string {
 
 func pausePath() string { return cachePath("read-pause") }
 
+// Diagnostic branch only. The worker records bounded stage timings in memory.
+var pauseEvent = func(string, time.Time, error) {}
+
+func releaseTimed(lock *flock.Flock, mode string, started time.Time) {
+	end := time.Now()
+	err := lock.Unlock()
+	pauseEvent(mode+"unlock", end, err)
+	pauseEvent(mode+"hold", started, err)
+}
+
 // A reader must not mistake an in-progress replacement for an empty cache.
 // Use the same persistent lock for both sides; never hold it across HTTP.
 func lockPause(path string, exclusive bool) *flock.Flock {
+	started := time.Now()
+	mode := "r"
+	if exclusive {
+		mode = "w"
+	}
 	name := path + ".lock"
 	if path == "" || !regularOrAbsent(name) {
+		pauseEvent(mode+"stat", started, os.ErrInvalid)
 		return nil
 	}
+	pauseEvent(mode+"stat", started, nil)
 	lock := flock.New(name)
 	try := lock.TryRLockContext
 	if exclusive {
@@ -47,9 +64,15 @@ func lockPause(path string, exclusive bool) *flock.Flock {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 	defer cancel()
+	started = time.Now()
 	if ok, err := try(ctx, 5*time.Millisecond); err != nil || !ok {
+		if err == nil {
+			err = context.DeadlineExceeded
+		}
+		pauseEvent(mode+"lock", started, err)
 		return nil
 	}
+	pauseEvent(mode+"lock", started, nil)
 	return lock
 }
 
@@ -108,9 +131,11 @@ func pausedRead(clock func() time.Time) *Problem {
 	}
 	// A peer can publish a full-day hold while we wait. Validate its
 	// expiration against the time of the locked read, not the queue entry.
+	readStart := time.Now()
 	now := clock()
 	p := loadPause(path, now)
-	_ = lock.Unlock()
+	pauseEvent("rload", readStart, nil)
+	releaseTimed(lock, "r", readStart)
 	if p.Code == "" {
 		return nil
 	}
@@ -148,17 +173,26 @@ func savePause(failure *Problem, now time.Time, manualDelay int) bool {
 	}
 	p.Until = now.Add(time.Duration(seconds) * time.Second).UnixMilli()
 	path := pausePath()
-	if path == "" || os.MkdirAll(filepath.Dir(path), 0700) != nil {
+	if path == "" {
+		pauseEvent("path", now, os.ErrInvalid)
 		return false
 	}
+	started := time.Now()
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		pauseEvent("mkdir", started, err)
+		return false
+	}
+	pauseEvent("mkdir", started, nil)
 	lock := lockPause(path, true)
 	if lock == nil {
 		return false
 	}
-	defer lock.Unlock()
+	defer releaseTimed(lock, "w", time.Now())
 	// Concurrent responses can arrive out of order. A "wait" response
 	// never supersedes a manual intervention or shortens a longer hold.
+	started = time.Now()
 	previous := loadPause(path, time.Now())
+	pauseEvent("wload", started, nil)
 	if previous.Manual != p.Manual {
 		until := max(previous.Until, p.Until)
 		if previous.Manual {
@@ -166,15 +200,29 @@ func savePause(failure *Problem, now time.Time, manualDelay int) bool {
 		}
 		p.Until = until
 	} else if previous.Until >= p.Until {
+		pauseEvent("covered", started, nil)
 		return true
 	}
+	started = time.Now()
 	f, err := os.CreateTemp(filepath.Dir(path), ".read-pause-")
+	pauseEvent("create", started, err)
 	if err != nil {
 		return false
 	}
-	defer os.Remove(f.Name())
+	defer func() {
+		start := time.Now()
+		err := os.Remove(f.Name())
+		if os.IsNotExist(err) {
+			err = nil
+		}
+		pauseEvent("cleanup", start, err)
+	}()
+	started = time.Now()
 	err = json.NewEncoder(f).Encode(p)
+	pauseEvent("encode", started, err)
+	started = time.Now()
 	closeErr := f.Close()
+	pauseEvent("close", started, closeErr)
 	return err == nil && closeErr == nil && replacePause(f.Name(), path) == nil
 }
 
@@ -182,7 +230,9 @@ func savePause(failure *Problem, now time.Time, manualDelay int) bool {
 // Retry only the local replacement of a writable regular record. Keep
 // the original deadline and writer lock, and never remove the old file.
 func replacePause(from, path string) error {
+	started := time.Now()
 	err := os.Rename(from, path)
+	pauseEvent("rename", started, err)
 	for _, delay := range []time.Duration{5, 10, 20} {
 		if runtime.GOOS != "windows" || !errors.Is(err, os.ErrPermission) {
 			break
@@ -192,7 +242,9 @@ func replacePause(from, path string) error {
 			break
 		}
 		time.Sleep(delay * time.Millisecond)
+		started = time.Now()
 		err = os.Rename(from, path)
+		pauseEvent("retry", started, err)
 	}
 	return err
 }
