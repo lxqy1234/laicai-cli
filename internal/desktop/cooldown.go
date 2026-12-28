@@ -31,11 +31,17 @@ func cachePath(name string) string {
 
 func pausePath() string { return cachePath("read-pause") }
 
+// Diagnostic branch only. A loopback test child collects stage codes;
+// no file paths, request content or OS error text leave the process.
+var pauseTrace = func(stage string, err error) {}
+
 // A reader must not mistake an in-progress replacement for an empty cache.
 // Use the same persistent lock for both sides; never hold it across HTTP.
 func lockPause(path string, exclusive bool) *flock.Flock {
 	name := path + ".lock"
-	if path == "" || !regularOrAbsent(name) {
+	info, statErr := os.Lstat(name)
+	if path == "" || !(os.IsNotExist(statErr) || statErr == nil && info.Mode().IsRegular()) {
+		pauseTrace("lock_stat", statErr)
 		return nil
 	}
 	lock := flock.New(name)
@@ -46,6 +52,11 @@ func lockPause(path string, exclusive bool) *flock.Flock {
 	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 	defer cancel()
 	if ok, err := try(ctx, 5*time.Millisecond); err != nil || !ok {
+		if exclusive {
+			pauseTrace("writer_lock", err)
+		} else {
+			pauseTrace("reader_lock", err)
+		}
 		return nil
 	}
 	return lock
@@ -72,15 +83,22 @@ func (p readPause) reason() string {
 func loadPause(path string, now time.Time) readPause {
 	info, err := os.Lstat(path)
 	if err != nil || !info.Mode().IsRegular() || info.Size() > 512 {
+		if !os.IsNotExist(err) {
+			pauseTrace("record_stat", err)
+		}
 		return readPause{}
 	}
 	f, err := os.Open(path)
 	if err != nil {
+		pauseTrace("record_open", err)
 		return readPause{}
 	}
 	defer f.Close()
 	var p readPause
 	raw, err := io.ReadAll(io.LimitReader(f, 513))
+	if err != nil {
+		pauseTrace("record_read", err)
+	}
 	if err != nil || len(raw) > 512 || json.Unmarshal(raw, &p) != nil || p.reason() == "" ||
 		p.Until <= now.UnixMilli() || p.Until > now.Add(maxPauseSeconds*time.Second).UnixMilli() {
 		return readPause{}
@@ -143,7 +161,12 @@ func savePause(failure *Problem, now time.Time, manualDelay int) bool {
 	}
 	p.Until = now.Add(time.Duration(seconds) * time.Second).UnixMilli()
 	path := pausePath()
-	if path == "" || os.MkdirAll(filepath.Dir(path), 0700) != nil {
+	if path == "" {
+		pauseTrace("empty_path", nil)
+		return false
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		pauseTrace("mkdir", err)
 		return false
 	}
 	lock := lockPause(path, true)
@@ -161,14 +184,30 @@ func savePause(failure *Problem, now time.Time, manualDelay int) bool {
 		}
 		p.Until = until
 	} else if previous.Until >= p.Until {
+		pauseTrace("covered", nil)
 		return true
 	}
 	f, err := os.CreateTemp(filepath.Dir(path), ".read-pause-")
 	if err != nil {
+		pauseTrace("create", err)
 		return false
 	}
 	defer os.Remove(f.Name())
 	err = json.NewEncoder(f).Encode(p)
 	closeErr := f.Close()
-	return err == nil && closeErr == nil && os.Rename(f.Name(), path) == nil
+	if err != nil {
+		pauseTrace("encode", err)
+		return false
+	}
+	if closeErr != nil {
+		pauseTrace("close", closeErr)
+		return false
+	}
+	err = os.Rename(f.Name(), path)
+	if previous.Until == 0 {
+		pauseTrace("publish", err)
+	} else {
+		pauseTrace("replace", err)
+	}
+	return err == nil
 }

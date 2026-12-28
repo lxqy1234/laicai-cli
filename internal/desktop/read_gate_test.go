@@ -3,6 +3,7 @@ package desktop
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -14,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -48,8 +50,25 @@ func TestConcurrentReadProcesses(t *testing.T) {
 		c := New()
 		c.server = fixedGateway(url)
 		saveTestReader(t, c)
+		var trace []string
+		pauseTrace = func(stage string, err error) {
+			code := "OK"
+			var num syscall.Errno
+			switch {
+			case errors.Is(err, context.DeadlineExceeded):
+				code = "TIMEOUT"
+			case errors.As(err, &num):
+				code = strconv.Itoa(int(num))
+			case err != nil:
+				code = "OTHER"
+			}
+			trace = append(trace, "PAUSE "+stage+" "+code)
+		}
 		q, _ := bi.Overview(bi.Filters{Month: "2026-11"})
 		_, err := c.Overview(context.Background(), q)
+		for _, line := range trace {
+			fmt.Println(line)
+		}
 		want := os.Getenv("LAICAI_TEST_GATE_CODE")
 		if want == "OK" {
 			if err != nil {
@@ -146,7 +165,12 @@ func TestConcurrentReadProcesses(t *testing.T) {
 			local := 0
 			for i, cmd := range cmds {
 				if err := cmd.Wait(); err != nil {
-					t.Errorf("child %d: %v %s", i, err, output[i].String())
+					t.Errorf("child %d failed", i)
+				}
+				for _, line := range strings.Split(output[i].String(), "\n") {
+					if strings.HasPrefix(line, "PAUSE ") {
+						t.Logf("%s", line)
+					}
 				}
 				if strings.Contains(output[i].String(), "stopped locally") {
 					local++
