@@ -6,7 +6,7 @@
 
 ## 安装
 
-[2.1.1](https://github.com/lxqy1234/laicai-cli/releases/tag/v2.1.1) 支持 **Apple 芯片 Mac**。首次安装需要原生 ARM64 的 Node.js 18.17+ 和 npx。其他平台请使用经营 BI 网页。
+[2.1.2](https://github.com/lxqy1234/laicai-cli/releases/tag/v2.1.2) 支持 **Windows x64** 和 **Apple 芯片 Mac**。首次安装需要与系统架构匹配的 Node.js 18.17+ 和 npx。其他平台请使用经营 BI 网页。
 
 ### 让 Agent 助手安装
 
@@ -20,13 +20,21 @@ https://github.com/lxqy1234/laicai-cli/blob/main/INSTALL.md
 
 ### 在终端安装
 
-```sh
-npx -y --strict-ssl=true --ignore-scripts https://github.com/lxqy1234/laicai-cli/releases/download/v2.1.1/laicai-install.tgz
+**Windows x64 · PowerShell 或 CMD**
+
+```powershell
+npx.cmd -y --strict-ssl=true --ignore-scripts https://github.com/lxqy1234/laicai-cli/releases/download/v2.1.2/laicai-install.tgz
 ```
 
-安装程序优先接入 WorkBuddy，其次是 Codex。两者都未检测到时只安装 CLI。要指定助手、迁移旧版或恢复中断的安装，请参阅[安装指南](INSTALL.md)。
+**Apple 芯片 Mac · Bash 或 Zsh**
 
-安装后请新建 Agent 助手会话。日常查询和更新无需 Node.js。安装程序不修改 PATH，若找不到 `laicai-cli` 命令，请使用 `~/.local/bin/laicai-cli`。
+```sh
+npx -y --strict-ssl=true --ignore-scripts https://github.com/lxqy1234/laicai-cli/releases/download/v2.1.2/laicai-install.tgz
+```
+
+首次安装优先接入 WorkBuddy，其次是 Codex。两者都未检测到时只安装 CLI。要指定助手、迁移旧版或恢复中断的安装，请参阅[安装指南](INSTALL.md)。
+
+安装后请新建 Agent 助手会话。日常查询和更新无需 Node.js。安装程序不修改 PATH。若找不到 `laicai-cli` 或版本不对，请用[对应终端的完整路径](docs/platforms.md#安装入口和目录)替换下文命令中的 `laicai-cli`。
 
 ## 查询经营概览
 
@@ -42,13 +50,15 @@ laicai-cli operations +overview --demo --month 2026-11 --format table
 
 ### 登录
 
-查询真实数据需要经营 BI 权限。首次使用时，请本人在 Mac 终端运行：
+查询真实数据需要经营 BI 权限。首次查数前，请本人在本机终端运行：
 
 ```sh
 laicai-cli auth login
 ```
 
-在浏览器核对飞书账号、配对号、门店范围和有效期。配对号与终端不一致时请取消。新授权生效后，同一账号的原授权会失效，包括在其他设备或旧版上使用的授权。
+在同一台电脑的浏览器中核对飞书账号、配对号、门店范围和有效期。配对号与终端不一致时请取消。新授权生效后，同一账号的原授权会失效，包括在其他设备或旧版上使用的授权。
+
+登录凭据保存在 Windows 凭据管理器或 macOS 钥匙串。暂不支持设备码登录；无法使用本机浏览器时，请使用经营 BI 网页。
 
 ### 按日期查询
 
@@ -90,12 +100,14 @@ laicai-cli operations +overview --start 2026-11-01 --end 2026-11-07 --format tab
 
 ## 更新
 
-2.0.0 和 2.1.0 可继续使用。检查更新无需登录。确认升级后，程序和已接入的 Skill 一起更新。
+Mac 上的 2.0.0、2.1.0 和 2.1.1 可继续使用。Windows 和 Mac 使用相同的更新命令，无需登录。
 
 ```sh
-~/.local/bin/laicai-cli update --check
-~/.local/bin/laicai-cli update
+laicai-cli update --check
+laicai-cli update
 ```
+
+`update --check` 只检查版本。`update` 在确认后更新程序和已接入的 Skill。更新后请新建 Agent 助手会话。
 
 [验证发布文件](docs/verification.md) · [数据与隐私](docs/platforms.md#数据与隐私) · [查询错误](docs/platforms.md#查询错误)
 
