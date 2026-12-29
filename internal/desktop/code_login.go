@@ -26,7 +26,7 @@ const (
 
 var (
 	deviceCodePattern = regexp.MustCompile("^[A-HJ-NP-Z2-9]{8}$")
-	deviceUnavailable = newProblem(3, "DEVICE_CODE_UNAVAILABLE", "当前经营 BI 不支持设备码登录。请在 Apple 芯片 Mac 上使用本机浏览器授权，或使用经营 BI 网页。")
+	deviceUnavailable = newProblem(3, "DEVICE_CODE_UNAVAILABLE", "当前经营 BI 不支持设备码登录。请在 Apple 芯片 Mac 或 Windows x64 电脑上使用本机浏览器授权，或使用经营 BI 网页。")
 	deviceCancelled   = newProblem(3, "CANCELLED", "已停止本次配对，原授权不变。")
 )
 
@@ -178,7 +178,7 @@ func (c *Client) deviceLogin(ctx context.Context, original *credential, replace 
 	// record of a live pairing code. The user completes this step personally.
 	if f, ok := progress.(*os.File); ok {
 		if !isTerminal(f) {
-			return Status{}, newProblem(3, "INTERACTIVE_REQUIRED", "请本人在 Mac 的交互式终端运行 laicai-cli auth login。无法使用本机浏览器时，请使用经营 BI 网页。不要向文件或助手发送配对信息。")
+			return Status{}, newProblem(3, "INTERACTIVE_REQUIRED", "请本人在本机交互式终端运行 laicai-cli auth login。无法使用本机浏览器时，请使用经营 BI 网页。请勿将配对信息写入文件或发送给 Agent 助手。")
 		}
 	}
 	if ctx.Err() != nil {

@@ -5,7 +5,7 @@ import (
 	"github.com/lxqy1234/laicai-cli/internal/version"
 )
 
-const loginSupport = `正式版仅支持 Apple 芯片 Mac。当前经营 BI 不支持设备码登录。
+const loginSupport = `正式版支持 Apple 芯片 Mac 和 Windows x64。当前经营 BI 不支持设备码登录。
 其他平台或无法使用本机浏览器时，请使用经营 BI 网页。`
 
 var usage = `来菜 CLI  ` + version.CLI + `  ·  经营概览
